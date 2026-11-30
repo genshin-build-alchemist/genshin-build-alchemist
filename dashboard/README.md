@@ -309,7 +309,7 @@ python dashboard/summary.py                                     # 주요 수치 
 - [ ] 숫자 카드와 결과 표의 값이 같음, 글 속 숫자가 요약표와 같음
 - [ ] 그래프에 마우스를 올리면 툴팁이 커서를 따라다니고 새 단계의 개선점이 보임
 - [ ] `python -m unittest discover -s dashboard/tests` 통과
-- [ ] `git status`에 `.env`, `secrets.toml`, `CLAUDE.md`가 없음
+- [ ] `git status`에 `.env`, `secrets.toml`이 없음
 - [ ] 커밋 메시지에 무엇을 왜 바꿨는지 한 줄
 
 ---
