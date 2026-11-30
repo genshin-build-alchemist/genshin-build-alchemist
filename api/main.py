@@ -50,7 +50,7 @@ class Evidence(BaseModel):
 
 
 class AskResponse(BaseModel):
-    """POST /ask 응답 형식 (팀 고정 형식, 칸 이름을 바꾸지 않는다: docs/AI_CONTEXT.md 5장).
+    """POST /ask 응답 형식 (팀 고정 형식, 칸 이름을 바꾸지 않는다: README "API 응답 형식").
     answer = 채점용 목록, message = 화면에 보여 줄 문장, found = 근거를 찾았는지."""
     question: str
     route: str
