@@ -1,4 +1,4 @@
-# notebooks (FR-E1~E3, FR-M1~M3 · C. 모델 실험)
+# notebooks (C. 모델 실험)
 
 코랩에서 돌리는 평가·학습 노트북을 둡니다. 결과 JSON은 깃이 아니라 구글 드라이브 팀 폴더 `results/`에 저장됩니다.
 
@@ -24,12 +24,14 @@
 
 | 파일 | 하는 일 | 상태 |
 |---|---|---|
-| `01_eval_info.ipynb` | 1단계 캐릭터 정보 평가: 고정 평가셋(628문항), baseline · prompt_v2 · rag · rag_v3 · rag_v4 비교, 사람 질문 평가, 파인튜닝용 학습 질문 저장. **공식 채점은 여기서** | 사용 가능 |
-| `02_model_compare.ipynb` | 모델 비교: rag_v4 프롬프트 고정, 모델만 바꿔 DEV로 macro F1·응답 시간 비교 | 사용 가능 |
-| `03_aux_metrics.ipynb` | 보조 지표: 정답률 · 거절 정확도 · 환각률 (C) | 사용 가능 |
+| `01_eval_info_V2.ipynb` | 1단계 캐릭터 정보 평가 **최신본**: 고정 평가셋 info_v2(628문항)로 baseline ~ rag_v5_data 7단계 비교. 결과 이름에 `-V2`가 붙음 (`info10_baseline-V2` ~ `info16_rag_v5_data-V2`, `dev_*-V2`). **공식 채점은 여기서** | 사용 가능 (지금 기준) |
+| `01_eval_info.ipynb` | 01의 이전 판: rag_v5까지 (rag_v5_data 없음). 후처리 재채점(셀 10-2) · 오답 보기(셀 11) · 사람 질문 평가(셀 12) · 학습 질문 저장(셀 13)은 이 노트북에만 있음 | 기록용 |
+| `02_model_compare.ipynb` | 모델 비교: 프롬프트 고정, 모델(1.5B / 3B / 7B) · GPU · 정밀도만 바꿔 DEV 60문항으로 macro F1 · 응답 시간 비교. 셀 4의 `METHOD`로 단계를 고름 (GitHub 버전은 `"rag_v4"`) | 사용 가능 |
+| `03_aux_metrics-V2.ipynb` | 보조 지표(정답률 · 거절 정확도 · 환각률) **최신본**: `dev_*-V2` 결과를 읽음 (`TARGETS`는 baseline ~ rag_v4_post) | 사용 가능 (지금 기준) |
+| `03_aux_metrics.ipynb` | 03의 이전 판: `-V2`가 없는 예전 DEV 결과 이름을 읽음 | 기록용 |
+| `item_search_eval.ipynb` | 아이템(무기 · 성유물) 검색 평가: 벡터 검색과 챗봇 방식(이름 → 벡터)의 Hit@1 · Hit@5. 결과 정리는 [`docs/item_search_eval.md`](../docs/item_search_eval.md) | 사용 가능 |
 
-- 새 실험은 `04_…`처럼 다음 번호로 만듭니다. 실행용 노트북에 실험 코드를 넣지 않습니다.
-- 코랩에서 깃허브 노트북을 열었다면, main이 바뀐 뒤에는 탭을 닫고 **다시 열어야** 노트북 안의 설정(평가셋 이름·지문)도 최신이 됩니다.
+- **같은 번호가 두 개면 `_V2`(`-V2`)가 붙은 쪽이 최신**입니다. 이전 판은 지우지 않고 기록으로 남깁니다.
 
 ## 처음 한 번만 하는 준비
 
@@ -41,7 +43,7 @@
    - 코랩 왼쪽 **열쇠 아이콘(보안 비밀)** → 새 보안 비밀 추가 → 이름 `GITHUB_TOKEN`, 값에 토큰 붙여 넣기 → **노트북 액세스 켜기**
    - 토큰은 코드나 노트북 셀에 직접 쓰지 않습니다 (노트북은 출력에서도 토큰을 가립니다)
 
-## 01_eval_info.ipynb 쓰는 법
+## 01_eval_info_V2.ipynb 쓰는 법
 
 1. 코랩에서 노트북 열기: 파일 → 노트북 열기 → GitHub 탭 → 저장소 선택 (비공개라 GitHub 로그인 필요). 또는 파일을 내려받아 업로드
 2. 런타임 → 런타임 유형 변경 → T4 GPU
@@ -54,11 +56,12 @@
 ## rag_v5 실행 (조건 검색 '조건 모두 만족')
 
 - rag_v5 = rag_v4 프롬프트·예시 그대로 + 조건 검색 근거만 '조건을 모두 만족하는 캐릭터'로 바꾼 것 (`core/retrieval.py`의 `FILTER_MODE`)
-- 노트북은 방법마다 근거 방식을 고릅니다: rag_v5만 `filter_mode="all"`, rag ~ rag_v4는 예전 결과가 그대로 나오도록 `"any"` (셀 4의 `filter_mode_for`)
+- 노트북은 방법마다 근거 방식을 고릅니다: rag_v5 · rag_v5_data는 `filter_mode="all"`, rag ~ rag_v4는 예전 결과가 그대로 나오도록 `"any"` (셀 4의 `filter_mode_for`)
 - 순서: 셀 10-1 `DEV_METHODS = ["rag_v5"]`로 DEV 실행 → `dev_rag_v4-V2`와 비교 → 좋으면 셀 10(`EVAL_METHODS = ["rag_v5"]`)으로 평가 문항 한 번
 - 보조 지표(03)는 rag_v5 결과면 자동으로 '조건 모두 만족' 근거로 환각을 셉니다
-- rag_v5_data = rag_v5 + 조건 검색은 근거 이름을 그대로 답, 근거가 없으면 모델 없이 `[]` (셀 7의 `data_answer`, 챗봇과 같은 규칙)
-  - 지금 셀 10-1 `DEV_METHODS`, 셀 10 `EVAL_METHODS`는 `["rag_v5_data"]`. DEV 결과를 보고 평가 문항은 한 번만
+- rag_v5_data = rag_v5 + 조건 검색은 근거 이름을 그대로 답, 근거가 없으면 모델 없이 `[]` (01_V2 셀 7의 `data_answer`, 챗봇과 같은 규칙)
+  - 01_V2의 셀 10-1 `DEV_METHODS`, 셀 10 `EVAL_METHODS`는 `["rag_v5_data"]`, `LIMIT = None`. DEV 결과를 보고 평가 문항은 한 번만
+  - 이전 판 `01_eval_info.ipynb`에는 rag_v5_data가 없습니다
 
 ## 프롬프트 개선할 때 (DEV 세트)
 
@@ -68,6 +71,23 @@
 - 새 예시를 더할 때는 DEV와 겹치지 않는 학습용 질문에서 고릅니다 (예: rag_v4의 `few_shot_v4()`). 셀 8이 겹침을 검사합니다.
 
 ### 프롬프트 실험 기록
+
+**info_v2 (지금 기준, 대시보드와 같은 숫자)** · Qwen2.5-3B · 후처리 없음
+
+| 방법 | 바꾼 것 | DEV 60문항 macro F1 | 평가 121문항 macro F1 | 결과 파일 |
+|---|---|---|---|---|
+| baseline | 질문만 | 0.011 | 0.021 | `dev_baseline-V2`, `info10_baseline-V2` |
+| prompt_v2 | 규칙 4줄 + 예시 3개 | 0.067 | 0.066 | `dev_prompt_v2-V2`, `info11_prompt_v2-V2` |
+| rag | 검색 근거 추가 | 0.423 | 0.391 | `dev_rag-V2`, `info12_rag-V2` |
+| rag_v3 | 예시에도 근거 추가 | 0.521 | 0.501 | `dev_rag_v3-V2`, `info13_rag_v3-V2` |
+| rag_v4 | 성급 · 지역 예시와 규칙 2줄 추가 | 0.796 | 0.817 | `dev_rag_v4-V2`, `info14_rag_v4-V2` |
+| rag_v5 | 조건 검색 근거를 '조건 모두 만족'으로 (프롬프트는 rag_v4와 같음) | 0.956 | 0.952 | `dev_rag_v5-V2`, `info15_rag_v5-V2` |
+| rag_v5_data | 조건 검색은 근거 이름 그대로, 근거가 없으면 모델 없이 `[]` | 1.000 | 0.992 | `dev_rag_v5_data-V2`, `info16_rag_v5_data-V2` |
+
+- 숫자는 `dashboard/data/dev/`, `dashboard/data/official/`의 결과 JSON(`metrics.macro_f1`)에서 옮겼습니다. DEV는 2026-11-17에 일곱 단계를 한 런타임에서 다시 돌린 결과입니다.
+- rag_v5_data 평가 121문항에서 남은 오답은 1문항(캐릭터 조회, 별인형·남성의 무기)입니다.
+
+**info_v1 (11월 초 기록)**
 
 | 방법 | 바꾼 것 | DEV macro F1 | 평가 115문항 macro F1 (info_v1) | 결과 파일 |
 |---|---|---|---|---|
@@ -85,8 +105,8 @@
 - 평가셋은 고정돼 있습니다 (`data/eval/README.md`). 셀 2에서 지문이 다르다고 멈추면 고정본이 바뀐 것이니 손대지 말고 알려 주세요.
 - 결과 JSON의 `config.code_version`에 어느 브랜치·커밋 코드로 돌렸는지 자동으로 남습니다.
 - PR 브랜치의 코드로 평가해 보고 싶으면 셀 1의 `REPO_BRANCH`를 그 브랜치 이름으로 바꿉니다.
-- 사람이 만든 질문은 드라이브 `data/human_questions.csv`에 두면 셀 12가 평가합니다. `question,target` 형식이면 정답을 데이터에서 자동으로 채웁니다 (`data/eval/README.md`).
-- 셀 13은 학습용 질문을 드라이브 `data/train_questions_info_v2.json`으로 저장합니다. LoRA는 하지 않기로 해서 지금은 참고용입니다.
+- 사람이 만든 질문은 드라이브 `data/human_questions.csv`에 두면 이전 판 `01_eval_info.ipynb`의 셀 12가 평가합니다 (01_V2에는 셀 12 · 13이 없음). `question,target` 형식이면 정답을 데이터에서 자동으로 채웁니다 (`data/eval/README.md`).
+- 이전 판의 셀 13은 학습용 질문을 드라이브 `data/train_questions_info_v2.json`으로 저장합니다. LoRA는 하지 않기로 해서 지금은 참고용입니다.
 - 같은 `experiment_id`로 다시 돌리면 드라이브의 결과 파일을 덮어씁니다. 남기고 싶으면 ID를 바꿉니다.
 - 코랩에서 고친 노트북은 "드라이브에 사본 저장" 후 내려받아 PR로 올립니다 (main 직접 push 금지).
 
