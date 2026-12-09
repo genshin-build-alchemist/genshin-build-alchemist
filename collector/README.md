@@ -7,6 +7,7 @@ genshin-db(GitHub)의 **커밋 이력**에서 버전별 변경 이력을 뽑아,
 
     python3 collect_patchnotes.py --since 5.0     # 5.0부터 최신까지 (팀 기본 범위)
     python3 collect_patchnotes.py --last 3        # 최근 3개 버전 구간
+    python3 collect_first_seen.py                 # 항목별 처음 수록된 버전·날짜 (문서 작성일)
 
 처음 실행할 때는 저장소를 받느라 1~2분 걸린다(`cache/genshin-db`에 저장, 이후에는 갱신만).
 결과는 `out/patch_changes.json`(구조화 기록)과 `out/patch_docs.jsonl`(RAG용 문서)에 저장된다.
@@ -28,6 +29,7 @@ genshin-db(GitHub)의 **커밋 이력**에서 버전별 변경 이력을 뽑아,
 | `patchnotes/textutil.py` | 게임 태그 제거, 필드 이름 한글화 |
 | `patchnotes/noise.py` | 표기만 바뀐 변경(잡음) 거르기. 거르지 않으려면 `--keep-noise` |
 | `patchnotes/documents.py` | 변경 기록 -> RAG 문서 변환 |
+| `collect_first_seen.py` · `patchnotes/first_seen.py` | 항목마다 처음 수록된 버전·날짜 -> `../data/first_seen.json` (문서 메타데이터 작성일, 심화 1-1) |
 | `tests/` | 단위 테스트와 실제 데이터 점검 |
 
 ## 알아둘 점

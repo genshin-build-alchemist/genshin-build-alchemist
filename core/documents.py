@@ -7,6 +7,15 @@
   weapon         : 무기 (종류·성급·주옵션·효과·1재련 효과·설명)
   artifact       : 성유물 세트 (1·2·4세트 효과, 부위 이름)
   patch          : 패치 변경 기록 1건 (data/patch_changes.json, collector가 만든 것)
+  (심화 1-1에서 추가)
+  domain         : 비경 1곳 (I~IV 단계를 하나로: 종류·지역·요일·추천 원소·보상·지맥 이상·등장 적)
+  enemy          : 적 1종 (우두머리·정예·일반, 분류, 드랍, 설명)
+  material       : 육성 재료 1개 (돌파·특성·무기 돌파 소재, 지역 특산물 등: 성급·종류·획득처)
+  growth         : 캐릭터 1명의 육성 재료 합계 (돌파 1~6단계, 특성 1개 Lv.2~10. 모라 제외)
+
+메타데이터 (모든 문서 공통, 심화 1-1): title(제목) · category(카테고리) · data_version(데이터 버전)
+  · added_version / added_when / added_date (genshin-db에 처음 수록된 버전·범위·날짜 = 작성일,
+    data/first_seen.json, collector/collect_first_seen.py) — 구성표는 data/docs/metadata_schema.md
 
 전처리 규칙 (전후 비교표는 data/docs/preprocess_report.md)
   1. 게임 서식 태그 제거 (<color=...>, <i> 등)
@@ -21,6 +30,7 @@
   python3 -m core.documents --fetch                  # genshin-db 원본을 collector/cache에 받기 (처음 한 번)
   python3 -m core.documents                          # data/docs/documents_ko.jsonl + preprocess_report.md
   python3 -m core.documents --genshin-db 경로         # 원본 위치를 직접 지정
+  (작성일 메타데이터: 먼저 collector 폴더에서 python3 collect_first_seen.py -> data/first_seen.json)
 """
 import argparse
 import hashlib
@@ -36,9 +46,10 @@ DATA_COMMIT = "8e5badd"                       # data/*.json과 같은 genshin-db
 DATA_VERSION = "7.2"
 DEFAULT_GENSHIN_DB = ROOT / "collector" / "cache" / "genshin-db"
 OUT_DIR = ROOT / "data" / "docs"
-FOLDERS = ("characters", "talents", "constellations", "weapons", "artifacts")
+FIRST_SEEN = ROOT / "data" / "first_seen.json"
+FOLDERS = ("characters", "talents", "constellations", "weapons", "artifacts", "domains", "enemies", "materials")
 EXCLUDED_FIELDS = {
-    "costs": "육성 재료 (검색 질문과 무관, 분량이 큼)",
+    "costs": "육성 재료 원본 표 (캐릭터별 합계만 growth 문서로, 모라 제외)",
     "cv": "성우 이름 (실존 인물 정보, 서비스에 불필요)",
     "story": "긴 이야기 글 (설정 문장이 검색을 방해)",
     "descriptionRaw": "서식 태그가 남은 원문 (정리된 description과 중복)",
@@ -52,6 +63,17 @@ NO_INFO = "정보 없음"
 SLOT_NAMES = {"combat1": "일반 공격", "combat2": "원소 스킬", "combat3": "원소 폭발",
               "passive1": "고유 특성 1", "passive2": "고유 특성 2", "passive3": "고유 특성 3",
               "passive4": "고유 특성 4"}
+CATEGORY = {"character": "캐릭터", "talent": "스킬", "constellation": "명의 자리", "weapon": "무기",
+            "artifact": "성유물", "patch": "패치 변경", "domain": "비경", "enemy": "적", "material": "육성 재료",
+            "growth": "캐릭터 육성 재료"}
+SOURCE_FOLDER = {"character": "characters", "talent": "talents", "constellation": "constellations",
+                 "weapon": "weapons", "artifact": "artifacts", "enemy": "enemies", "material": "materials",
+                 "growth": "characters"}
+GENERIC_REWARDS = {"모험 경력", "모라", "호감도 경험치"}
+ENEMY_TYPE = {"BOSS": "우두머리", "ELITE": "정예", "COMMON": "일반"}
+MATERIAL_TYPES = {"캐릭터와 무기 육성 소재", "무기 돌파 소재", "캐릭터 육성 소재", "캐릭터 특성 소재",
+                  "캐릭터 돌파 소재", "재련 재료"}              # + '…지역 특산물'. 식자재·낚시·소모품 등은 제외
+ROMAN = re.compile(r"\s+(I|II|III|IV|V)$")
 PIECES = (("flower", "생명의 꽃"), ("plume", "죽음의 깃털"), ("sands", "시간의 모래"),
           ("goblet", "공간의 성배"), ("circlet", "이성의 왕관"))
 
@@ -176,6 +198,136 @@ def artifact_doc(key, d, stats):
     return _doc("artifact", key, d["name"], lines, meta)
 
 
+def _names(items, skip=GENERIC_REWARDS):
+    """보상·등장 적 목록 -> 이름만, 순서 유지, 중복 제거."""
+    out = []
+    for it in items or []:
+        name = clean(it.get("name"))
+        if name and name not in skip and name not in out:
+            out.append(name)
+    return out
+
+
+def domain_docs(raw_domains):
+    """비경: I~IV 단계 파일을 이름(단계 숫자 뺀 것)으로 묶어 1문서. doc_id = 가장 낮은 단계 파일 이름에서 단계 글자를 뺀 것."""
+    groups = {}
+    for key, d in sorted(raw_domains.items(), key=lambda kv: kv[1].get("recommendedLevel") or 0):
+        m = ROMAN.search(d["name"])
+        base = ROMAN.sub("", d["name"]).strip()
+        g = groups.setdefault(base, {"key": key[: -len(m.group(1))] if m and key.endswith(m.group(1).lower()) else key,
+                                     "files": [], "tiers": []})
+        g["files"].append(key)
+        g["tiers"].append(d)
+    docs = []
+    for base, g in groups.items():
+        first = g["tiers"][0]
+        elements, rewards, disorder, monsters, days = [], [], [], [], []
+        for d in g["tiers"]:
+            elements += [e for e in d.get("recommendedElements") or [] if e not in elements]
+            rewards += [r for r in _names(d.get("rewardPreview")) if r not in rewards]
+            disorder += [c for c in (clean(x) for x in d.get("disorder") or []) if c and c not in disorder]
+            monsters += [n for n in _names(d.get("monsterList"), skip=()) if n not in monsters]
+            days += [x for x in d.get("daysOfWeek") or [] if x not in days]
+        meta = {"name": base, "domain_type": value_or_none(first.get("domainText")),
+                "region": value_or_none(first.get("regionName")), "days": days or None,
+                "levels": [d.get("recommendedLevel") for d in g["tiers"]], "files": g["files"]}
+        lines = [
+            f"{base} ({show(meta['domain_type'])} 비경, {len(g['tiers'])}단계)",
+            f"지역: {show(meta['region'])} / 입구: {show(value_or_none(first.get('entranceName')))}"
+            + (f" / 열리는 요일: {', '.join(days)}" if days else ""),
+            f"추천 원소: {', '.join(elements)}" if elements else "",
+            f"보상: {', '.join(rewards)}" if rewards else "",
+            "지맥 이상: " + " / ".join(disorder) if disorder else "",
+            f"등장 적: {', '.join(monsters)}" if monsters else "",
+            clean(first.get("description")),
+        ]
+        docs.append(_doc("domain", g["key"], base, lines, meta))
+    return docs
+
+
+def enemy_doc(key, d):
+    kind = ENEMY_TYPE.get(d.get("enemyType"), value_or_none(d.get("enemyType")))
+    others = [n for n in (clean(x) for x in d.get("specialNames") or []) if n and n != d["name"]]
+    drops = _names(d.get("rewardPreview"))
+    meta = {"name": d["name"], "enemy_type": kind, "family": value_or_none(d.get("categoryText"))}
+    lines = [
+        f"{d['name']} ({show(kind)}, {show(meta['family'])})",
+        f"다른 이름: {', '.join(others)}" if others else "",
+        f"드랍: {', '.join(drops)}" if drops else "",
+        clean(d.get("description")),
+    ]
+    return _doc("enemy", key, d["name"], lines, meta)
+
+
+def is_growth_material(d):
+    t = d.get("typeText") or ""
+    return t in MATERIAL_TYPES or t.endswith("지역 특산물")
+
+
+def material_doc(key, d):
+    rarity = rarity_text(d.get("rarity"))
+    sources = [clean(s) for s in d.get("sources") or [] if s and "{" not in s]
+    meta = {"name": d["name"], "material_type": value_or_none(d.get("typeText")), "rarity": rarity,
+            "domain": value_or_none(d.get("dropDomainName")), "days": d.get("daysOfWeek") or None}
+    head = " ".join(x for x in (rarity, meta["material_type"]) if x)
+    desc = clean(d.get("description")).split("\n")[0]           # 첫 줄(용도)만. 뒤는 설정 글
+    lines = [
+        f"{d['name']} ({head})" if head else d["name"],
+        f"획득 비경: {meta['domain']}" + (f" ({', '.join(meta['days'])})" if meta["days"] else "") if meta["domain"] else "",
+        f"획득처: {', '.join(sources)}" if sources else "",
+        desc,
+    ]
+    return _doc("material", key, d["name"], lines, meta)
+
+
+def _sum_costs(stages):
+    total = {}
+    for items in stages:
+        for it in items or []:
+            name = clean(it.get("name"))
+            if name and name != "모라":
+                total[name] = total.get(name, 0) + int(it.get("count") or 0)
+    return total
+
+
+def growth_doc(key, char, talent):
+    """캐릭터 육성 재료 합계: 돌파 1~6단계 + 특성 1개 Lv.2~10 (모라 제외, 원본 costs 표에서 계산)."""
+    ascend = _sum_costs((char.get("costs") or {}).values())
+    skill = _sum_costs(((talent or {}).get("costs") or {}).values())
+    if not ascend and not skill:
+        return None
+    fmt = lambda t: ", ".join(f"{n} {c}개" if c else n for n, c in t.items())   # noqa: E731
+    meta = {"name": char["name"], "ascension_materials": list(ascend), "talent_materials": list(skill)}
+    lines = [
+        f"{char['name']} 육성 재료",
+        f"돌파 재료 (1~6단계 합계): {fmt(ascend)}" if ascend else "",
+        f"특성 재료 (특성 1개 Lv.2~10 합계): {fmt(skill)}" if skill else "",
+    ]
+    return _doc("growth", key, f"{char['name']} 육성 재료", lines, meta)
+
+
+def add_common_metadata(docs, first_seen_path=FIRST_SEEN):
+    """모든 문서에 제목·카테고리·데이터 버전·작성일(처음 수록된 버전과 날짜)을 붙인다. 본문은 바꾸지 않는다."""
+    path = Path(first_seen_path) if first_seen_path else None
+    seen = json.loads(path.read_text(encoding="utf-8"))["items"] if path and path.exists() else {}
+    for doc in docs:
+        meta, kind = doc["metadata"], doc["kind"]
+        meta.update({"title": doc["title"], "category": CATEGORY.get(kind, kind), "data_version": DATA_VERSION})
+        if kind == "patch":
+            item = {"version": meta.get("version"), "text": meta.get("version"),
+                    "date": meta.pop("data_date", None)}
+        elif kind == "domain":
+            found = [seen[f"domains/{f}"] for f in meta.get("files", []) if f"domains/{f}" in seen]
+            item = min(found, key=lambda x: x["date"]) if found else None
+        else:
+            owner = doc["doc_id"].split(":")[1]
+            item = seen.get(f"{SOURCE_FOLDER.get(kind, kind)}/{owner}")
+        meta["added_version"] = (item or {}).get("version")
+        meta["added_when"] = (item or {}).get("text")
+        meta["added_date"] = (item or {}).get("date")
+    return docs
+
+
 def patch_docs(records):
     """패치 변경 기록 -> 문서. 본문 형식은 collector와 같다."""
     sys.path.insert(0, str(ROOT))
@@ -183,7 +335,7 @@ def patch_docs(records):
     docs = []
     for r in records:
         meta = {"name": r["entity_name"], "version": r["version"], "folder": r["folder"],
-                "change_type": r["change_type"]}
+                "change_type": r["change_type"], "data_date": r.get("data_date")}
         docs.append({"doc_id": f"patch:{r['version']}:{r['folder']}:{r['entity_id']}", "kind": "patch",
                      "title": f"{r['version']} {r['entity_name']}", "text": make_document_text(r),
                      "metadata": {"kind": "patch", **meta, "source": f"genshin-db {r.get('data_commit', '')}".strip()}})
@@ -208,7 +360,7 @@ def _load_folder(base, folder, stats):
     return items
 
 
-def build_documents(genshin_db, patches_path=ROOT / "data" / "patch_changes.json"):
+def build_documents(genshin_db, patches_path=ROOT / "data" / "patch_changes.json", first_seen_path=FIRST_SEEN):
     """genshin-db 저장소 경로 -> (문서 목록, Stats)."""
     base = Path(genshin_db) / "src" / "data" / "Korean"
     if not base.is_dir():
@@ -229,6 +381,16 @@ def build_documents(genshin_db, patches_path=ROOT / "data" / "patch_changes.json
         docs.append(weapon_doc(key, d, stats))
     for key, d in raw["artifacts"].items():
         docs.append(artifact_doc(key, d, stats))
+    docs += domain_docs(raw["domains"])
+    for key, d in raw["enemies"].items():
+        docs.append(enemy_doc(key, d))
+    for key, d in raw["materials"].items():
+        if is_growth_material(d):
+            docs.append(material_doc(key, d))
+    for key, d in raw["characters"].items():
+        doc = growth_doc(key, d, raw["talents"].get(key))
+        if doc:
+            docs.append(doc)
     if Path(patches_path).exists():
         records = json.loads(Path(patches_path).read_text(encoding="utf-8"))
         stats.raw_files["patch_changes"] += len(records)
@@ -242,7 +404,7 @@ def build_documents(genshin_db, patches_path=ROOT / "data" / "patch_changes.json
             continue
         seen[h] = doc["doc_id"]
         unique.append(doc)
-    return unique, stats, raw
+    return add_common_metadata(unique, first_seen_path), stats, raw
 
 
 # ── 전처리 전후 비교표 ─────────────────────────────────────────
@@ -282,8 +444,11 @@ def make_report(docs, stats, raw):
              "| 종류 | 원본 | 문서 | 문서 평균 길이(자) | 최대 길이(자) |", "| --- | --- | --- | --- | --- |"]
     origin = {"character": ("characters", "파일"), "talent": ("talents", "파일(스킬 6~7개씩)"),
               "constellation": ("constellations", "파일"), "weapon": ("weapons", "파일"),
-              "artifact": ("artifacts", "파일"), "patch": ("patch_changes", "기록")}
-    for kind in ("character", "talent", "constellation", "weapon", "artifact", "patch"):
+              "artifact": ("artifacts", "파일"), "patch": ("patch_changes", "기록"),
+              "domain": ("domains", "파일(I~IV 단계를 1문서로)"), "enemy": ("enemies", "파일"),
+              "material": ("materials", "파일(육성 재료만)"), "growth": ("characters", "캐릭터의 costs 표")}
+    for kind in ("character", "talent", "constellation", "weapon", "artifact", "patch",
+                 "domain", "enemy", "material", "growth"):
         folder, unit = origin[kind]
         ls = lengths.get(kind, [0])
         lines.append(f"| {kind} | {stats.raw_files[folder]} {unit} | {kinds[kind]} | {sum(ls) // len(ls)} | {max(ls)} |")
@@ -313,6 +478,43 @@ def make_report(docs, stats, raw):
     return "\n".join(lines)
 
 
+COMMON_KEYS = ("kind", "title", "category", "data_version", "added_version", "added_when", "added_date", "source")
+COMMON_DESC = {
+    "kind": "문서 종류 (영문 키, doc_id 앞부분)", "title": "문서 제목", "category": "카테고리 (한글)",
+    "data_version": "데이터 기준 게임 버전", "added_version": "genshin-db에 처음 수록된 버전 (작성일 기준 버전)",
+    "added_when": "수록 시점을 사람이 읽는 글로 ('7.2', '6.6 이후 ~ 7.0', '2.5 또는 그 이전')",
+    "added_date": "작성일: 처음 수록된 버전 커밋의 날짜 (패치 문서는 변경 기록 커밋 날짜)",
+    "source": "원본 (genshin-db 커밋)",
+}
+
+
+def make_metadata_schema(docs):
+    """메타데이터 구성표 (심화 1-1 결과물): 공통 칸 + 종류별 칸, 문서 수, 예시."""
+    lines = ["# 문서 메타데이터 구성표", "",
+             f"`data/docs/documents_ko.jsonl` 문서 {len(docs):,}개의 메타데이터. 만드는 코드: `core/documents.py`", "",
+             "## 1. 공통 메타데이터 (모든 문서)", "", "| 칸 | 뜻 | 예시 |", "| --- | --- | --- |"]
+    sample = next((d for d in docs if d["kind"] == "character"), docs[0])["metadata"]
+    for k in COMMON_KEYS:
+        lines.append(f"| `{k}` | {COMMON_DESC[k]} | {sample.get(k)} |")
+    lines += ["", "## 2. 종류별 메타데이터", "", "| 종류 (category) | 문서 수 | 작성일 있음 | 종류별 칸 | 예시 문서 |",
+              "| --- | --- | --- | --- | --- |"]
+    by_kind = {}
+    for d in docs:
+        by_kind.setdefault(d["kind"], []).append(d)
+    for kind, ds in by_kind.items():
+        extra = [k for k in ds[0]["metadata"] if k not in COMMON_KEYS]
+        dated = sum(1 for d in ds if d["metadata"].get("added_date"))
+        lines.append(f"| {kind} ({CATEGORY.get(kind, kind)}) | {len(ds):,} | {dated:,} | "
+                     f"{', '.join(f'`{k}`' for k in extra)} | {ds[0]['title']} |")
+    lines += ["", "## 3. 작성일을 정한 방법", "",
+              "genshin-db 원본에는 버전·날짜 칸이 없다. `collector/collect_first_seen.py`가 버전 커밋(1.5 ~ 7.2)마다 "
+              "파일 목록을 비교해 처음 수록된 버전과 그 커밋 날짜를 `data/first_seen.json`에 남기고, 문서를 만들 때 붙인다.", "",
+              "- 버전 커밋이 빠진 구간(1.5 다음이 2.5)에 들어온 항목은 범위로 남긴다 (`added_when` = '1.5 이후 ~ 2.5').",
+              "- 게임 출시 버전이 아니라 genshin-db 수록 버전이라, 늦게 수록된 항목은 출시보다 늦게 잡힌다.",
+              "- 패치 문서는 변경 기록 자체의 버전·날짜를 쓴다.", ""]
+    return "\n".join(lines)
+
+
 def write_outputs(docs, report, out_dir=OUT_DIR):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -320,6 +522,7 @@ def write_outputs(docs, report, out_dir=OUT_DIR):
         for doc in docs:
             f.write(json.dumps(doc, ensure_ascii=False) + "\n")
     (out_dir / "preprocess_report.md").write_text(report, encoding="utf-8")
+    (out_dir / "metadata_schema.md").write_text(make_metadata_schema(docs), encoding="utf-8")
     return out_dir
 
 
@@ -348,7 +551,7 @@ def main(argv=None):
     out = write_outputs(docs, make_report(docs, stats, raw), args.out)
     kinds = Counter(d["kind"] for d in docs)
     print(f"문서 {len(docs)}개 -> {out}/documents_ko.jsonl  ({', '.join(f'{k} {v}' for k, v in kinds.items())})")
-    print(f"전처리 전후 비교표 -> {out}/preprocess_report.md")
+    print(f"전처리 전후 비교표 -> {out}/preprocess_report.md, 메타데이터 구성표 -> {out}/metadata_schema.md")
     return 0
 
 

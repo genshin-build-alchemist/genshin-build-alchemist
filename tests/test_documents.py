@@ -10,7 +10,8 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from core.documents import build_documents, clean, make_report, value_or_none, write_outputs
+from core.documents import (build_documents, clean, domain_docs, enemy_doc, growth_doc, is_growth_material,
+                            make_report, material_doc, value_or_none, write_outputs)
 
 HERE = Path(__file__).resolve().parent
 MINI = HERE / "fixtures" / "genshin_db_mini"
@@ -88,6 +89,51 @@ class BuildFromFixtureTest(unittest.TestCase):
         self.assertEqual(len(lines), len(self.docs))
 
 
+class NewKindsTest(unittest.TestCase):
+    """심화 1-1에서 추가한 문서 종류: 비경·적·육성 재료·캐릭터 육성 재료."""
+
+    def test_domain_tiers_grouped(self):
+        tier = lambda n, lv, rewards: {"name": f"축성 비경: 테스트 성곽 {n}", "regionName": "수메르", "entranceName": "입구",
+                                       "domainText": "성유물", "recommendedLevel": lv, "recommendedElements": ["풀 원소"],
+                                       "rewardPreview": [{"name": "모라"}] + [{"name": r} for r in rewards],
+                                       "disorder": ["원소 마스터리가 150pt 증가한다"], "monsterList": [{"name": "츄츄족"}],
+                                       "description": "<color=#FFF>설명</color>"}
+        docs = domain_docs({"testramparti": tier("I", 59, ["님프의 꿈"]), "testrampartii": tier("II", 69, ["님프의 꿈", "학사"])})
+        self.assertEqual(len(docs), 1)
+        d = docs[0]
+        self.assertEqual(d["doc_id"], "domain:testrampart")
+        self.assertIn("보상: 님프의 꿈, 학사", d["text"])            # 단계별 보상을 합치고 중복은 하나만
+        self.assertNotIn("모라", d["text"])                          # 흔한 보상은 뺀다
+        self.assertEqual(d["metadata"]["levels"], [59, 69])
+
+    def test_enemy_and_material(self):
+        e = enemy_doc("boss", {"name": "보스", "specialNames": ["보스", "다른 이름"], "enemyType": "BOSS",
+                               "categoryText": "자동 장치", "rewardPreview": [{"name": "모험 경력"}, {"name": "마노"}],
+                               "description": "설명"})
+        self.assertTrue(e["text"].startswith("보스 (우두머리, 자동 장치)"))
+        self.assertIn("다른 이름: 다른 이름", e["text"])
+        self.assertIn("드랍: 마노", e["text"])
+        m = {"name": "은혜", "rarity": 3, "typeText": "무기 돌파 소재", "dropDomainName": "연무 비경", "daysOfWeek": ["화요일"],
+             "sources": ["슬롯-합성 가능 수량: {0}", "합성"], "description": "용도 한 줄.\n긴 설정 글"}
+        self.assertTrue(is_growth_material(m))
+        self.assertTrue(is_growth_material({"typeText": "몬드 지역 특산물"}))
+        self.assertFalse(is_growth_material({"typeText": "식자재"}))
+        text = material_doc("gift", m)["text"]
+        self.assertIn("획득 비경: 연무 비경 (화요일)", text)
+        self.assertIn("획득처: 합성", text)                           # 자리표시자 {0}가 있는 줄은 뺀다
+        self.assertNotIn("긴 설정 글", text)
+
+    def test_growth_sums_without_mora(self):
+        char = {"name": "테스트", "costs": {"ascend1": [{"name": "모라", "count": 20000}, {"name": "가루", "count": 1}],
+                                            "ascend2": [{"name": "가루", "count": 3}]}}
+        talent = {"costs": {"lvl2": [{"name": "가르침", "count": 3}], "lvl3": [{"name": "가르침", "count": 2}]}}
+        d = growth_doc("test", char, talent)
+        self.assertIn("돌파 재료 (1~6단계 합계): 가루 4개", d["text"])
+        self.assertIn("특성 재료 (특성 1개 Lv.2~10 합계): 가르침 5개", d["text"])
+        self.assertNotIn("모라", d["text"])
+        self.assertIsNone(growth_doc("none", {"name": "없음"}, None))
+
+
 @unittest.skipUnless(DOCS.exists(), "data/docs/documents_ko.jsonl 이 없음 (python3 -m core.documents)")
 class CommittedDocumentsTest(unittest.TestCase):
     @classmethod
@@ -100,6 +146,16 @@ class CommittedDocumentsTest(unittest.TestCase):
         self.assertEqual(kinds["artifact"], 63)
         self.assertEqual(len({d["doc_id"] for d in self.docs}), len(self.docs))
         self.assertFalse([d["doc_id"] for d in self.docs if TAG.search(d["text"])])
+        for kind in ("domain", "enemy", "material", "growth"):            # 심화 1-1 추가 종류
+            self.assertGreater(kinds[kind], 0, kind)
+
+    def test_common_metadata(self):
+        # 심화 1-1: 모든 문서에 제목·카테고리·데이터 버전·작성일 (data/docs/metadata_schema.md)
+        for d in self.docs:
+            meta = d["metadata"]
+            for key in ("title", "category", "data_version", "added_version", "added_when", "added_date"):
+                self.assertTrue(meta.get(key), f"{d['doc_id']} {key}")
+            self.assertRegex(meta["added_date"], r"^\d{4}-\d{2}-\d{2}$", d["doc_id"])
 
     def test_same_data_commit(self):
         # 검색 문서와 캐릭터·아이템 데이터는 같은 genshin-db 커밋에서 만든다 (core/documents.py DATA_COMMIT, core/kb_data.py)
