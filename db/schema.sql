@@ -22,13 +22,14 @@ CREATE TABLE IF NOT EXISTS characters (
 );
 
 -- ─────────────────────────────────────────────────────────────
--- 2. 검색용 문서 원본 (data/docs/documents_ko.jsonl 과 같은 형식, 1,430개)
+-- 2. 검색용 문서 원본 (data/docs/documents_ko.jsonl 과 같은 형식, 2,785개)
 --    임베딩은 여기 넣지 않고 chunks 표에 넣는다 (청킹 방식·임베딩 모델을 바꿔 비교할 수 있게)
 -- ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS documents (
     doc_id       TEXT PRIMARY KEY,                       -- 예: character:albedo, talent:albedo:combat2
     kind         TEXT NOT NULL CHECK (kind IN
-                 ('character', 'talent', 'constellation', 'weapon', 'artifact', 'patch', 'build_card')),
+                 ('character', 'talent', 'constellation', 'weapon', 'artifact', 'patch', 'build_card',
+                  'domain', 'enemy', 'material', 'growth')),         -- 심화 1-1에서 비경·적·육성 재료 추가
     title        TEXT NOT NULL,
     text         TEXT NOT NULL,
     metadata     JSONB NOT NULL DEFAULT '{}'::jsonb,     -- name, element, weapon, rarity, region, version, source ...
