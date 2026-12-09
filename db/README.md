@@ -6,7 +6,7 @@ PRD 8장 결정: 벡터 DB와 대화 기록을 PostgreSQL 하나에서 관리합
 
 | 표 | 내용 | 누가 채우나 |
 |---|---|---|
-| `documents` | 검색용 문서 1,696개 (`data/docs/documents_ko.jsonl`). 조건 검색용 칸(name, element, weapon, rarity, region, version)은 metadata에서 자동 계산 | A (시드 SQL) |
+| `documents` | 검색용 문서 2,785개 (`data/docs/documents_ko.jsonl`). 조건 검색용 칸(name, element, weapon, rarity, region, version)은 metadata에서 자동 계산 | A (시드 SQL) |
 | `chunks` | 청크 + 임베딩 `vector(768)` (granite-embedding-311m-multilingual-r2). `strategy`(청킹 방식)와 `embedding_model`로 여러 버전을 같이 보관 | B (코랩에서 임베딩) |
 | `characters` | 캐릭터 126명 (SQL 조건 검색) | A (시드 SQL) |
 | `chat_logs` | 대화 기록 (질문, 경로, 답, 근거, 응답 시간, 검색 문서) | D (API) |
@@ -20,6 +20,13 @@ PRD 8장 결정: 벡터 DB와 대화 기록을 PostgreSQL 하나에서 관리합
 
 ```bash
 python3 db/make_seed.py && python3 db/make_documents_seed.py && psql "$DATABASE_URL" -f db/schema.sql && psql "$DATABASE_URL" -f db/seed_characters.sql && psql "$DATABASE_URL" -f db/seed_documents.sql
+```
+
+   - **이미 만들어진 DB**(예: Neon)는 `schema.sql` 다음에 `migrate_documents_kind.sql`을 한 번 돌린 뒤 `seed_documents.sql`을 넣습니다.
+     `schema.sql`은 `CREATE TABLE IF NOT EXISTS`라 기존 표의 `kind` 제약(예전 7종)을 바꾸지 않아서, 그대로 넣으면 새 4종(domain, enemy, material, growth) 때문에 2,785개가 모두 롤백됩니다.
+
+```bash
+psql "$DATABASE_URL" -f db/schema.sql && psql "$DATABASE_URL" -f db/migrate_documents_kind.sql && psql "$DATABASE_URL" -f db/seed_documents.sql
 ```
 
 3. B가 코랩에서 `documents`를 읽어 임베딩하고 `chunks`에 넣기 (임베딩이 없는 문서 찾기: `db/queries.sql` 5번)
