@@ -251,7 +251,52 @@ def retrieve(rr, kb, pool=None, filter_mode=None):
         by_doc.update({doc_id_for("artifact", a): ("artifact", a) for a in kb.artifacts})
         return [item_evidence(*by_doc[d]) for d in doc_ids if d in by_doc][:ITEM_TOP_K]
 
+    if rr.route == "info":
+        return info_evidence(rr, kb)
+
     return []   # unknown
+
+
+INFO_MAX = 5      # 비경 보상·드랍하는 적처럼 여러 문서가 나올 때 최대 개수
+
+
+def _info_ev(doc):
+    return {"kind": doc["kind"], "title": doc["title"], "text": doc["text"], "data": doc["metadata"],
+            "doc_id": doc["doc_id"]}
+
+
+def _line(doc, label):
+    """문서 본문에서 'label: ...' 줄의 값. 없으면 ''."""
+    return next((line.split(": ", 1)[1] for line in doc["text"].split("\n") if line.startswith(label + ": ")), "")
+
+
+def info_evidence(rr, kb):
+    """info 경로 (심화 1-1): 이름으로 찾는 데이터 경로. 모델·벡터 검색 없이 문서를 그대로 근거로 쓴다.
+    growth: 캐릭터 육성 재료 / domain·enemy·material: 그 문서 / domain_reward: 그 성유물이 보상인 비경
+    material + '어디서·드랍': 재료 문서 + 그 재료를 드랍하는 적."""
+    docs = getattr(kb, "info_by_name", {})
+    if rr.info_kind == "domain_reward":
+        found = [d for d in docs.get("domain", {}).values()
+                 if rr.info_name in [x.strip() for x in _line(d, "보상").split(",")]]
+        return [_info_ev(d) for d in found[:INFO_MAX]]
+    if rr.info_kind == "material_users":            # 그 재료가 돌파·특성 재료에 들어가는 캐릭터
+        users = [d for d in docs.get("growth", {}).values()
+                 if any(x.strip().rsplit(" ", 1)[0] == rr.info_name
+                        for label in ("돌파 재료 (1~6단계 합계)", "특성 재료 (특성 1개 Lv.2~10 합계)")
+                        for x in _line(d, label).split(","))]
+        return [_info_ev(d) for d in users[:INFO_MAX]]
+    doc = docs.get(rr.info_kind, {}).get(rr.info_name)
+    if not doc:
+        return []
+    evidence = [_info_ev(doc)]
+    if rr.info_kind == "material" and rr.farm:
+        domain = docs.get("domain", {}).get(doc["metadata"].get("domain") or "")
+        if domain:                                  # 나오는 비경 ('획득 비경' 줄의 비경 문서)
+            evidence.append(_info_ev(domain))
+        droppers = [d for d in docs.get("enemy", {}).values()
+                    if rr.info_name in [x.strip() for x in _line(d, "드랍").split(",")]]
+        evidence += [_info_ev(d) for d in droppers[:INFO_MAX - len(evidence)]]
+    return evidence
 
 
 def build_card_line(card):

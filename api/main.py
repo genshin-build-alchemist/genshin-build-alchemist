@@ -39,6 +39,8 @@ class AskRequest(BaseModel):
     """POST /ask 로 받는 요청 본문. 예: {"question": "알베도 원소가 뭐야?"}
     글자 수가 1~300자를 벗어나면 FastAPI가 자동으로 422 오류를 돌려준다."""
     question: str = Field(..., min_length=1, max_length=300, examples=["알베도 원소가 뭐야?"])
+    # 바로 앞 사용자 질문 (심화 2-2 후속 질문). 있으면 '그럼 카치나는?'을 '카치나 명의 자리 알려줘'처럼 다시 써서 찾는다
+    previous: Optional[str] = Field(None, max_length=300, examples=["푸리나 명의 자리 알려줘"])
 
 
 class Evidence(BaseModel):
@@ -53,6 +55,7 @@ class AskResponse(BaseModel):
     """POST /ask 응답 형식 (팀 고정 형식, 칸 이름을 바꾸지 않는다: README "API 응답 형식").
     answer = 채점용 목록, message = 화면에 보여 줄 문장, found = 근거를 찾았는지."""
     question: str
+    search_question: Optional[str] = None   # 심화 2-2: 후속 질문을 다시 쓴 질문 (칸 추가만, 기존 칸은 그대로)
     route: str
     answer: list[str]
     message: str
@@ -83,7 +86,7 @@ def ask(req: AskRequest, background_tasks: BackgroundTasks):
     #  - 저장이 실패해도 답에는 영향 없음 (log_chat_safely 안에서 오류만 출력)
     #  - retrieved_doc_ids: 응답 근거(evidence)의 doc_id 목록 (api/chat_log.py)
     start = time.perf_counter()                          # 시간 재기 시작 (perf_counter = 짧은 시간 재는 정밀한 시계)
-    response = bot.ask(req.question)                     # 경로 판별 -> 근거 검색 -> 답 만들기 (core/pipeline.py)
+    response = bot.ask(req.question, previous=req.previous)   # (후속 다시 쓰기) -> 경로 판별 -> 근거 검색 -> 답 (core/pipeline.py)
     seconds = round(time.perf_counter() - start, 4)
     # add_task: 지금 바로 실행하지 않고, return 으로 응답을 보낸 "뒤에" 실행하도록 예약한다
     background_tasks.add_task(chat_log.log_chat_safely, response, seconds)

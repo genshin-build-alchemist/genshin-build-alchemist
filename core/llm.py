@@ -9,6 +9,7 @@
   GBA_MODEL          Qwen/Qwen2.5-3B-Instruct
   GBA_DEVICE         비우면 자동: cuda(코랩 T4) > mps(애플 실리콘 맥) > cpu(느림)
   GBA_METHOD         rag_v5_data (core/answer.py build_prompt의 방식 이름. rag_v5·rag_v4도 가능: 프롬프트 같음)
+                     rag_v6 = 심화 2-3 (조회도 데이터 그대로 + 문장 답 근거 대조). 기본 서비스 재현은 rag_v5_data
   GBA_POSTPROCESS    1(기본, 근거 이름으로 맞추기) / 0(끄기)
   GBA_MAX_NEW_TOKENS 160
 

@@ -1,10 +1,14 @@
 """조건부 워크플로: 질문을 보고 처리 경로를 고른다 (FR-W1).
 
-경로 6개 (판별 순서대로)
+경로 7개 (판별 순서대로)
   patch   : 버전 또는 '패치·바뀐·변경·신규' 같은 말이 있음      -> 패치 변경 기록 검색
+  info    : 캐릭터 이름 + '돌파 재료·육성 재료' 같은 말           -> 그 캐릭터의 육성 재료 문서 (심화 1-1)
   build   : '추천·빌드·성유물·세팅' 같은 말 + 캐릭터 이름        -> 빌드 카드 검색
   lookup  : 캐릭터 이름이 있음                                  -> 그 캐릭터 문서 1개
+  info    : 성유물 이름 + '어디서·파밍·비경' 같은 말             -> 그 성유물이 보상인 비경 (심화 1-1)
   item    : 무기·성유물 이름이 있음                             -> 그 문서 1개
+  info    : 비경·적·육성 재료 이름이 있음                        -> 그 문서 1개 (재료 + '어디서·드랍'이면 나오는 비경·드랍하는 적도,
+            재료 + '캐릭터·누구'면 그 재료를 쓰는 캐릭터)
   filter  : '불 원소', '5성', '몬드 출신' 같은 조건이 있음        -> 조건으로 여러 캐릭터 검색
   item    : 이름은 없지만 '무기·성유물·창·활' 같은 말이 있음     -> 벡터 검색 (core/vector.py)
   unknown : 위 어디에도 해당하지 않음                            -> 근거 없음 (지어내지 않기)
@@ -18,7 +22,7 @@ from dataclasses import dataclass, field
 
 from core.aliases import CONDITION_ALIASES, character_aliases, item_aliases
 
-ROUTES = ("patch", "build", "lookup", "item", "filter", "unknown")
+ROUTES = ("patch", "info", "build", "lookup", "item", "filter", "unknown")
 
 PATCH_WORDS = ("패치", "바뀐", "바뀌", "변경", "신규", "새로 나온", "새로 추가", "추가된", "상향", "하향", "너프", "버프")
 BUILD_WORDS = ("추천", "빌드", "성유물", "세팅", "육성", "주옵", "부옵", "주스탯", "부스탯")
@@ -58,7 +62,11 @@ CHARACTER_WEAPON_RE = re.compile(r"무기\s?(를|는|가)?\s?(뭐\s?)?(써|쓰|�
 # 데이터에 없는 캐릭터 정보 (원소·무기·성급·지역 말고). 이름이 있어도 기본 정보로 답하지 않고 unknown (rag_v5)
 # 예: '카즈하 좋아하는 음식 뭐야?' -> 예전에는 기본 정보(바람, 한손검...)를 답했다 (시연 시나리오 7번)
 OUT_OF_DATA_RE = re.compile(r"좋아하는|싫어하는|좋아해|싫어해|생일|성우|취미|나이|몇 ?살|음식|키가|키는|신장|가족|"
-                            r"성격|대사|스토리|명함|의상|코스튬|재료")
+                            r"성격|대사|스토리|명함|의상|코스튬")
+# 캐릭터 육성 재료를 묻는 말 (심화 1-1: growth 문서가 생겨서 '재료'는 더 이상 데이터 밖이 아니다). build보다 먼저 본다
+GROWTH_RE = re.compile(r"재료|레벨업 ?(재료|소재)|육성 ?소재|돌파 ?소재|특성 ?소재")
+# 어디서 얻는지 묻는 말: '청록색 그림자 어디서 파밍해?' -> 그 성유물이 나오는 비경, '바다 불로초 어디서 구해?' -> 드랍하는 적
+FARM_RE = re.compile(r"어디서|어디에서|파밍|비경|얻|구해|구하|드랍|드롭|나와|나오는|떨어|주는 ?(적|몹|보스)|누가")
 # 캐릭터를 묻는 말: '활 쓰는 4성 누구 있어?'는 무기가 아니라 캐릭터 조건 질문 (rag_v5)
 CHARACTER_CUE_RE = re.compile(r"캐릭|누구|쓰는|사용하는|들고 있는")
 # 아이템을 좁혀 주는 말: 무기 종류 또는 옵션. 이게 있으면 '추천'이 들어가도 아이템 질문으로 본다 (rag_v5)
@@ -80,6 +88,9 @@ class RouteResult:
     patch_added: bool = False                   # patch 질문이 '신규·추가'를 물었는지
     item: str = None                            # item 질문에 나온 무기·성유물 이름 (없으면 벡터 검색)
     item_kind: str = None                       # 'weapon' / 'artifact'
+    info_kind: str = None                       # info: 'growth' / 'domain' / 'enemy' / 'material' / 'domain_reward' / 'material_users'
+    info_name: str = None                       # info: 찾을 이름 (캐릭터·비경·적·재료, domain_reward는 성유물)
+    farm: bool = False                          # info: '어디서·드랍' 같은 말이 있었는지 (재료 -> 드랍하는 적도)
     question: str = ""                          # 질문 원문 (item 벡터 검색에 쓴다)
 
 
@@ -104,6 +115,20 @@ class Router:
         self.item_patterns = [(full, k, re.compile(r"(?:^|[\s\"'“‘(「])" + re.escape(w) + NAME_END))
                               for w, full, k in items]
         self.condition_patterns = []
+        # (찾을 낱말, 정식 이름, 종류) 비경·적·육성 재료 이름 (심화 1-1). 비경은 ':' 뒤 짧은 이름도
+        # ('연무 비경: 모래 제단' -> '모래 제단'). 짧은 이름이 두 글자 이하('장인')면 뒤에 '비경'이 붙을 때만
+        info = []
+        for kind in ("domain", "enemy", "material"):
+            for title in getattr(kb, "info_by_name", {}).get(kind, {}):
+                if title in kb.char_by_name or title in kb.weapon_by_name or title in kb.artifact_by_name:
+                    continue                            # 캐릭터·아이템과 같은 이름('타르탈리아')은 그쪽이 먼저
+                info.append((title, title, kind, NAME_END))
+                if kind == "domain" and ": " in title:
+                    short = title.split(": ", 1)[1]
+                    info.append((short, title, kind, NAME_END if len(short) >= 3 else r"\s?비경"))
+        info.sort(key=lambda x: len(x[0]), reverse=True)
+        self.info_patterns = [(full, k, re.compile(r"(?:^|[\s\"'“‘(「])" + re.escape(w) + end))
+                              for w, full, k, end in info]
         for f in ("region", "weapon", "rarity", "element"):
             for value in sorted({c[f] for c in kb.characters if c[f]}):
                 self.condition_patterns.append((f, value, self._condition_pattern(f, value)))
@@ -139,6 +164,13 @@ class Router:
                 return name, kind
         return None, None
 
+    def find_info(self, text):
+        """비경·적·육성 재료 이름 -> (이름, 종류). 없으면 (None, None)."""
+        for name, kind, pattern in self.info_patterns:
+            if pattern.search(text):
+                return name, kind
+        return None, None
+
     def find_conditions(self, text):
         """질문에서 조건(원소·무기·성급·지역)을 모두 찾는다. 예: '몬드 5성' -> {'region': '몬드', 'rarity': '5성'}"""
         return {f: v for f, v, p in self.condition_patterns if p.search(text)}
@@ -167,6 +199,9 @@ class Router:
             return RouteResult("patch", character=character, version=version, patch_folder=folder,
                                patch_added=any(w in text for w in ADDED_WORDS))
         if character:
+            if GROWTH_RE.search(text):                  # '카즈하 돌파 재료 뭐야?' (심화 1-1)
+                return RouteResult("info", character=character, info_kind="growth", info_name=character,
+                                   question=text)
             if any(w in text for w in BUILD_WORDS):
                 return RouteResult("build", character=character)
             field = self.find_field(text, character)
@@ -174,8 +209,19 @@ class Router:
                 return RouteResult("unknown", character=character)
             return RouteResult("lookup", character=character, asked_field=field)
         item, item_kind = self.find_item(text)
+        if item and item_kind == "artifact" and FARM_RE.search(text):
+            # '청록색 그림자 어디서 파밍해?' -> 효과가 아니라 그 성유물이 나오는 비경 (심화 1-1)
+            return RouteResult("info", item=item, item_kind=item_kind, info_kind="domain_reward", info_name=item,
+                               farm=True, question=text)
         if item:
             return RouteResult("item", item=item, item_kind=item_kind, question=text)
+        info_name, info_kind = self.find_info(text)
+        if info_name:
+            if info_kind == "material" and CHARACTER_CUE_RE.search(text):
+                # '애도의 꽃이 돌파 재료로 필요한 캐릭터 누구야?' -> 그 재료를 쓰는 캐릭터의 육성 재료 문서
+                info_kind = "material_users"
+            return RouteResult("info", info_kind=info_kind, info_name=info_name, farm=bool(FARM_RE.search(text)),
+                               question=text)
         if any(w in text for w in RECOMMEND_WORDS) or ("성유물" in text and "추천" in text):
             # '치명타 올려주는 활 추천해줘'처럼 무기 종류나 옵션을 말하면 아이템 질문 (rag_v5)
             # '성유물 추천해줘', '활 캐릭터 추천해줘'는 누구에게 맞는지 몰라 그대로 unknown

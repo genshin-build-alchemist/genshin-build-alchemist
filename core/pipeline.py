@@ -13,6 +13,7 @@
 }
 """
 from core.answer import MockAnswerer
+from core.followup import rewrite_followup
 from core.retrieval import retrieve
 from core.router import Router
 
@@ -27,18 +28,21 @@ class Chatbot:
         self.router = Router(kb)
         self.answerer = answerer or MockAnswerer()
 
-    def ask(self, question, pool=None):
-        """질문 하나를 처리한다: 경로 판별 -> 근거 검색 -> (근거가 있을 때만) 답 생성.
-        답·경로·근거·안내 문장·재확인 필요 여부를 dict로 돌려준다 (api/main.py /ask 응답)."""
-        self._last_question = question
-        rr = self.router.route(question)
+    def ask(self, question, pool=None, previous=None):
+        """질문 하나를 처리한다: (후속 질문이면 다시 쓰기) -> 경로 판별 -> 근거 검색 -> (근거가 있을 때만) 답 생성.
+        답·경로·근거·안내 문장·재확인 필요 여부를 dict로 돌려준다 (api/main.py /ask 응답).
+        previous: 바로 앞 사용자 질문 (심화 2-2). '그럼 카치나는?' -> '카치나 명의 자리 알려줘'로 바꿔서 찾는다."""
+        search_question = rewrite_followup(self.router, previous, question).question if previous else question
+        self._last_question = search_question
+        rr = self.router.route(search_question)
         evidence = retrieve(rr, self.kb, pool)
         found = bool(evidence)
         # 근거가 없으면 모델을 부르지 않는다: 지어낸 답을 원천 차단
-        answer = self.answerer.answer(question, rr, evidence) if found else []
+        answer = self.answerer.answer(search_question, rr, evidence) if found else []
         needs_recheck = any(e["kind"] == "recheck" for e in evidence)
         return {
             "question": question,
+            "search_question": search_question,     # 다시 쓴 질문 (후속 질문이 아니면 question과 같다)
             "route": rr.route,
             "answer": answer,
             "message": self._message(rr, answer, evidence, found),
@@ -57,6 +61,12 @@ class Chatbot:
             card = next((e["data"] for e in evidence if e["kind"] == "build_card"), {})
             source = card.get("source_name") or card.get("source_url") or "출처 없음"
             return f"{rr.character} 빌드 ({source}, {card.get('checked_version', '?')} 확인):\n{lines}"
+        if rr.route == "info":
+            if rr.info_kind == "domain_reward":
+                return f"{rr.info_name} 파밍 비경:\n{lines}"
+            if rr.info_kind == "material_users":
+                return f"{rr.info_name}을(를) 육성 재료로 쓰는 캐릭터: {', '.join(answer)}"
+            return answer[0] + "".join(f"\n- {a}" for a in answer[1:])     # 첫 줄(이름·종류)은 제목으로
         if rr.route == "patch":
             if rr.character:
                 scope = f"{rr.version} 버전 {rr.character}" if rr.version else rr.character
@@ -79,6 +89,12 @@ class Chatbot:
                 return f"{version} 버전{who} 변경 기록을 데이터에서 찾지 못했어요. (수집된 버전: {versions})"
             if rr.route == "item":
                 return "질문에 맞는 무기·성유물을 데이터에서 찾지 못했어요. 이름을 넣어 다시 물어봐 주세요."
+            if rr.route == "info":
+                if rr.info_kind == "domain_reward":
+                    return f"{rr.info_name} 파밍 비경을 데이터에서 찾지 못했어요."
+                if rr.info_kind == "material_users":
+                    return f"{rr.info_name}을(를) 육성 재료로 쓰는 캐릭터를 데이터에서 찾지 못했어요."
+                return f"{rr.info_name}의 정보를 데이터에서 찾지 못했어요."
             return "데이터에서 답을 찾지 못했어요. 캐릭터 이름이나 조건을 확인해 주세요."
         if not answer:
             return "근거는 찾았지만 질문에 맞는 답이 없어요."
