@@ -1,0 +1,62 @@
+"""후속 질문 다시 쓰기 (심화 2-2, 규칙 버전).
+
+실행: python3 -m unittest tests.test_followup -v
+"""
+import unittest
+
+from core.followup import rewrite_followup
+from core.kb import load_kb
+from core.pipeline import Chatbot
+from core.router import Router
+
+KB = load_kb()
+ROUTER = Router(KB)
+
+
+def rw(previous, question):
+    r = rewrite_followup(ROUTER, previous, question)
+    return r.question, r.method
+
+
+class FollowupTest(unittest.TestCase):
+    def test_no_previous(self):
+        self.assertEqual(rw("", "카즈하 원소 뭐야?"), ("카즈하 원소 뭐야?", "original"))
+
+    def test_swap_subject(self):
+        self.assertEqual(rw("푸리나 명의 자리 알려줘", "그럼 카치나는?"), ("카치나 명의 자리 알려줘", "swap"))
+        self.assertEqual(rw("늑대의 말로 효과 알려줘", "그럼 천공의 긍지는?"), ("천공의 긍지 효과 알려줘", "swap"))
+        self.assertEqual(rw("푸리나 육성 재료 알려줘", "나히다는?"), ("나히다 육성 재료 알려줘", "swap"))
+
+    def test_fill_subject(self):
+        self.assertEqual(rw("나히다 원소 스킬 알려줘", "그 캐릭터 명의 자리는?"), ("나히다 명의 자리는?", "fill"))
+        self.assertEqual(rw("영겁의 드레이크 알려줘", "그거 잡으면 뭐 나와?"), ("영겁의 드레이크 잡으면 뭐 나와?", "fill"))
+        self.assertEqual(rw("절연 4세트 설명해줘", "그 세트 2세트 효과만 다시 알려줘"),
+                         ("절연 2세트 효과만 다시 알려줘", "fill"))
+
+    def test_fill_version(self):
+        self.assertEqual(rw("6.0 콜레이 명의 자리 변경점 알려줘", "그때 고유 특성도 바뀌었어?"),
+                         ("6.0 콜레이 고유 특성도 바뀌었어?", "fill"))
+        self.assertEqual(rw("5.0에 추가된 캐릭터 알려줘", "그때 카치나 명의 자리도 추가됐어?"),
+                         ("5.0 카치나 명의 자리도 추가됐어?", "fill"))
+
+    def test_standalone_question_kept(self):
+        self.assertEqual(rw("카즈하 원소 뭐야?", "푸리나 무기 뭐 써?"), ("푸리나 무기 뭐 써?", "original"))
+
+    def test_fallback_concat(self):
+        q, method = rw("오늘 날씨 어때?", "내일은?")
+        self.assertEqual((q, method), ("오늘 날씨 어때? 내일은?", "concat"))
+
+
+class ChatbotPreviousTest(unittest.TestCase):
+    def test_ask_with_previous(self):
+        r = Chatbot(KB).ask("나히다는?", previous="푸리나 육성 재료 알려줘")
+        self.assertEqual((r["question"], r["search_question"]), ("나히다는?", "나히다 육성 재료 알려줘"))
+        self.assertEqual(r["evidence"][0]["doc_id"], "growth:nahida")
+
+    def test_ask_without_previous_unchanged(self):
+        r = Chatbot(KB).ask("나히다 원소 뭐야?")
+        self.assertEqual(r["search_question"], "나히다 원소 뭐야?")
+
+
+if __name__ == "__main__":
+    unittest.main()

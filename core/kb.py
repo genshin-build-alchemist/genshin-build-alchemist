@@ -4,6 +4,7 @@
 - items_ko.json      : 무기 256개, 성유물 63세트 (FR-02)
 - patch_changes.json : 버전별 변경 기록 (FR-03·04, collector/가 만든다)
 - build_cards/*.json : 팀이 작성하는 빌드 카드 (FR-06). 이름이 _ 로 시작하는 파일은 양식이라 건너뛴다
+- docs/documents_ko.jsonl 중 비경·적·육성 재료·캐릭터 육성 재료 문서 (심화 1-1, info 경로에서 이름으로 찾는다)
 """
 import json
 import re
@@ -11,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+INFO_KINDS = ("domain", "enemy", "material", "growth")      # info 경로가 이름으로 찾는 문서 종류
 
 SLOT_LABELS = {"combat1": "일반 공격", "combat2": "원소 스킬", "combat3": "원소 폭발"}
 
@@ -50,6 +52,7 @@ class KnowledgeBase:
     patches: list
     build_cards: list = field(default_factory=list)
     data_version: str = ""
+    info_docs: list = field(default_factory=list)      # 비경·적·육성 재료·캐릭터 육성 재료 문서 (documents_ko.jsonl)
 
     def __post_init__(self):
         self.char_by_name = {c["name"]: c for c in self.characters}
@@ -59,6 +62,11 @@ class KnowledgeBase:
         self.artifact_by_name = {a["name"]: a for a in self.artifacts}
         self.card_by_character = {c["character"]: c for c in self.build_cards}
         self.versions = sorted({p["version"] for p in self.patches}, key=version_key)
+        # {종류: {이름: 문서}}. growth는 캐릭터 이름, 나머지는 문서 제목
+        self.info_by_name = {k: {} for k in INFO_KINDS}
+        for d in self.info_docs:
+            name = d["metadata"].get("name") if d["kind"] == "growth" else d["title"]
+            self.info_by_name[d["kind"]].setdefault(name, d)
 
     @property
     def latest_version(self):
@@ -83,6 +91,15 @@ def load_build_cards(folder):
     return cards
 
 
+def load_info_docs(path):
+    """documents_ko.jsonl에서 info 경로 문서(INFO_KINDS)만. 파일이 없으면 빈 목록 (info 경로는 '찾지 못했어요')."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [d for d in (json.loads(line) for line in f if line.strip()) if d["kind"] in INFO_KINDS]
+
+
 def load_kb(data_dir=DATA_DIR, build_card_dir=None):
     data_dir = Path(data_dir)
     chars = _read_json(data_dir / "characters_ko.json")
@@ -92,4 +109,5 @@ def load_kb(data_dir=DATA_DIR, build_card_dir=None):
     return KnowledgeBase(
         characters=chars["characters"], weapons=items["weapons"], artifacts=items["artifacts"],
         patches=patches, build_cards=cards, data_version=chars.get("commit", ""),
+        info_docs=load_info_docs(data_dir / "docs" / "documents_ko.jsonl"),
     )

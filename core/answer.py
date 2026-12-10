@@ -84,9 +84,14 @@ def examples_block_v4():
     return "\n\n".join(blocks)
 
 
-LIST_METHODS = ("baseline", "rag", "rag_v4", "rag_v5", "rag_v5_data")
+LIST_METHODS = ("baseline", "rag", "rag_v4", "rag_v5", "rag_v5_data", "rag_v6")
 # 조건 검색(filter) 답을 모델 없이 근거 이름 그대로 내는 방법 (11/16 팀 결정, DEV 결과로 확인)
-DATA_FILTER_METHODS = ("rag_v5_data",)
+DATA_FILTER_METHODS = ("rag_v5_data", "rag_v6")
+# rag_v6 (심화 2-3 근거 기반 응답 개선): rag_v5_data에 두 가지를 더한다. 기본 서비스 재현은 rag_v5_data 그대로
+#  1. 조회(lookup)도 모델 없이 근거의 값을 그대로 (기본 평가의 남은 오답 1건: 근거는 맞았는데 모델이 []로 답함)
+#  2. 패치·아이템 문장 답의 근거 대조: 근거에 없는 숫자가 있거나 근거와 겹치는 낱말이 적은 문장은 버린다
+DATA_LOOKUP_METHODS = ("rag_v6",)
+GROUNDED_TEXT_METHODS = ("rag_v6",)
 
 
 def build_prompt(question, evidence, method="rag_v5_data"):
@@ -96,7 +101,7 @@ def build_prompt(question, evidence, method="rag_v5_data"):
     if method == "baseline":
         return f"{question}\nJSON 배열로만 답하세요."
     context = context_text([e["text"] for e in evidence])
-    if method in ("rag_v4", "rag_v5", "rag_v5_data"):
+    if method in ("rag_v4", "rag_v5", "rag_v5_data", "rag_v6"):
         return "\n\n".join([RULES_V4, examples_block_v4(),
                             f"[근거]\n{context}\n{RAG_NOTE_V4}",
                             f"[질문]\n{question}\n답:"])
@@ -365,11 +370,97 @@ def parse_text_answer(text):
     return [line for line in lines if line][:5]
 
 
+INFO_LINE_LABELS = ("돌파 재료", "특성 재료", "지역", "추천 원소", "보상", "지맥 이상", "등장 적", "드랍",
+                    "다른 이름", "획득 비경", "획득처")
+
+
+def info_answer(rr, evidence):
+    """info 경로 답 (심화 1-1): 모델 없이 문서의 정해진 줄을 그대로. 정답이 데이터에 있는 질문이라 지어낼 여지를 없앤다.
+    - 문서 1개: 첫 줄(이름·종류) + 'label: 값' 줄들
+    - 비경 보상(domain_reward)·드랍하는 적: 문서마다 한 줄 (이름 + 지역·요일 또는 종류)"""
+    if not evidence:
+        return []
+    if rr.info_kind == "domain_reward":
+        return [f"{e['title']} ({e['text'].split(chr(10))[1]})" for e in evidence]
+    if rr.info_kind == "material_users":
+        return [e["data"].get("name") or e["title"] for e in evidence]
+    main, rest = evidence[0], evidence[1:]
+    lines = main["text"].split("\n")
+    out = [lines[0]] + [line for line in lines[1:] if line.split(": ", 1)[0].split(" (")[0] in INFO_LINE_LABELS
+                        or line.startswith("지역: ")]
+    domains = [e["title"] for e in rest if e["kind"] == "domain"]
+    enemies = [e["title"] for e in rest if e["kind"] == "enemy"]
+    if domains and not any(line.startswith("획득 비경") for line in out):   # 재료가 나오는 비경 (본문에 없을 때만)
+        out.append("나오는 비경: " + ", ".join(domains))
+    if enemies:                                        # 재료를 드랍하는 적
+        out.append("드랍하는 적: " + ", ".join(enemies))
+    return out
+
+
+# ── 문장 답 근거 대조 (심화 2-3, rag_v6) ─────────────────────────
+# 패치·아이템 답은 모델 문장을 그대로 보여 주는데, 기본 때는 근거와 맞는지 보지 않았다 (환각·프롬프트 인젝션이 남는 곳).
+# 문장마다 (1) 근거에 없는 숫자가 있으면 버리고 (2) 낱말 중 근거에 나오는 비율이 GROUND_MIN_RATIO 미만이면 버린다.
+# 다 버려지면 근거 줄을 그대로 보여 주는 대체 답(patch_fallback_answer, item_fallback_answer)을 쓴다.
+GROUND_MIN_RATIO = 0.4          # 모델이 말을 바꿔 쓰는 만큼(증가한다 -> 늘어난다) 여유를 둔 값. 코랩 결과로 다시 정한다
+GROUND_STOPWORDS = {"버전", "변경", "바뀐", "부분", "효과", "이번", "패치", "에서", "있습니다", "됩니다", "합니다", "입니다",
+                    "동안", "그리고", "또한", "때문", "경우"}
+_GROUND_JOSA = ("마다", "부터", "보다", "처럼", "씩") + _JOSA
+
+
+def _ground_words(text):
+    """문장 -> 낱말 (조사 떼고 두 글자 이상, 흔한 말 제외)."""
+    out = []
+    for w in re.findall(r"[가-힣A-Za-z]+", str(text)):
+        for j in _GROUND_JOSA:
+            if w.endswith(j) and len(w) > len(j):
+                w = w[:-len(j)]
+                break
+        if len(w) >= 2 and w not in GROUND_STOPWORDS:
+            out.append(w)
+    return out
+
+
+def ground_check(sentence, evidence_text, min_ratio=GROUND_MIN_RATIO):
+    """(근거에 맞는지, 이유). 이유: '' / '숫자' / '낱말'."""
+    if set(NUMBER.findall(sentence)) - set(NUMBER.findall(evidence_text)):
+        return False, "숫자"
+    words = _ground_words(sentence)
+    if not words:
+        return True, ""
+    # 세 글자 이상이면 앞 두 글자(어간)만 맞아도 인정: 중첩됩니다 -> 중첩, 늘어났다 -> 늘어 (모델이 말을 바꿔 쓰는 만큼)
+    hit = sum(1 for w in words if w in evidence_text or (len(w) >= 3 and w[:2] in evidence_text))
+    return (hit / len(words) >= min_ratio), ("" if hit / len(words) >= min_ratio else "낱말")
+
+
+def grounded_sentences(sentences, evidence):
+    """근거에 맞는 문장만 남긴다. -> (남긴 문장, [(버린 문장, 이유)])"""
+    text = "\n".join(str(e.get("text", "")) for e in evidence)
+    kept, dropped = [], []
+    for s in sentences:
+        ok, why = ground_check(s, text)
+        (kept.append(s) if ok else dropped.append((s, why)))
+    return kept, dropped
+
+
+def lookup_from_data(rr, evidence):
+    """조회 답을 근거의 값 그대로 (rag_v6). 물은 항목이 없으면 원소·무기·성급·지역 전부."""
+    chars = [e["data"] for e in evidence if e.get("kind") == "character"]
+    if not chars:
+        return []
+    c = chars[0]
+    if rr.asked_field:
+        return [c[rr.asked_field]] if c.get(rr.asked_field) else []
+    return [v for v in (c.get("element"), c.get("weapon"), c.get("rarity"), c.get("region")) if v]
+
+
 class MockAnswerer:
     name = "mock-rule"
+    sentence_routes = ("info",)
 
     def answer(self, question, rr, evidence):
         """모델 없이 근거에서 바로 답을 만든다 (테스트·데모용). 조회는 값, 조건은 이름, 패치·빌드는 근거 문장."""
+        if rr.route == "info":
+            return info_answer(rr, evidence)
         data = [e["data"] for e in evidence]
         if rr.route == "lookup":
             c = data[0]
@@ -474,7 +565,7 @@ def clean_answer(pred, texts, cutoff=POST_CUTOFF):
 
 
 class LLMAnswerer:
-    sentence_routes = TEXT_ROUTES + ("build",)   # 이 경로의 답은 문장 목록 (pipeline이 한 줄에 하나씩 보여 준다)
+    sentence_routes = TEXT_ROUTES + ("build", "info")   # 이 경로의 답은 문장 목록 (pipeline이 한 줄에 하나씩 보여 준다)
 
     def __init__(self, generate_fn, name="llm", method="rag_v5_data", postprocess=True, explain_build=True):
         """generate_fn: 프롬프트 -> 모델 글 함수 (core/llm.py). method: 프롬프트·답 방식 (기본 rag_v5_data)."""
@@ -484,6 +575,7 @@ class LLMAnswerer:
         self.postprocess = postprocess
         self.explain_build = explain_build      # False면 빌드 '이유'에 카드 설명 원문을 그대로 쓴다 (모델 호출 없음)
         self.last_raw = ""          # 마지막 모델 원문 (오답 분석용)
+        self.last_dropped = []      # 마지막 문장 답에서 근거 대조로 버린 문장 [(문장, 이유)] (rag_v6, 개선 전후 비교용)
 
     def _generate(self, prompt, **options):
         """generate_fn이 받을 수 있는 옵션(max_new_tokens, stop_strings)만 넘긴다 (노트북의 옛 generate(prompt)와도 호환)."""
@@ -516,6 +608,9 @@ class LLMAnswerer:
         / 조건: rag_v5_data는 모델 없이 근거 이름 그대로 / 조회: 모델이 근거에서 값을 JSON 배열로."""
         if rr.route == "build":
             return self._build_answer(question, evidence)
+        if rr.route == "info":          # 비경·적·육성 재료: 데이터 그대로 (모델 없음)
+            self.last_raw = ""
+            return info_answer(rr, evidence)
         if rr.route in TEXT_ROUTES:     # 패치·아이템: 문장 답
             # ']'에서 멈추지 않는다: 모델이 [["문장1"], ["문장2"]]처럼 배열을 겹쳐 쓰면 첫 문장에서 잘렸다 (11/10 코랩 확인)
             fixed = patch_added_answer(rr, evidence)
@@ -525,11 +620,17 @@ class LLMAnswerer:
             self.last_raw = self._generate(build_text_prompt(question, evidence),
                                            max_new_tokens=TEXT_MAX_NEW_TOKENS, stop_strings=None)
             answer = parse_text_answer(self.last_raw)
+            self.last_dropped = []
+            if answer and self.method in GROUNDED_TEXT_METHODS:      # 근거 대조 (rag_v6)
+                answer, self.last_dropped = grounded_sentences(answer, evidence)
             if not answer and rr.route == "patch":     # 근거가 있는데 []: 근거 줄을 그대로 보여 준다
                 answer = patch_fallback_answer(question, evidence) or []
             if not answer and rr.route == "item":
                 answer = item_fallback_answer(question, evidence) or []
             return answer
+        if rr.route == "lookup" and self.method in DATA_LOOKUP_METHODS:   # 조회도 데이터 그대로 (rag_v6)
+            self.last_raw = ""
+            return lookup_from_data(rr, evidence)
         names = [e["title"] for e in evidence if e["kind"] == "character"]
         # 조건 검색: rag_v5_data는 항상, 그 밖에는 긴 목록(FILTER_MODEL_MAX 초과)만 데이터 그대로 (모델 없이)
         if rr.route == "filter" and (self.method in DATA_FILTER_METHODS or len(names) > FILTER_MODEL_MAX):

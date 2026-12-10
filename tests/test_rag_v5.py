@@ -147,7 +147,8 @@ class AliasTest(unittest.TestCase):
 
 class OutOfDataTest(unittest.TestCase):
     def test_question_outside_data_is_unknown(self):
-        for q in ("카즈하 좋아하는 음식 뭐야?", "알베도 생일 언제야?", "카즈하 성우 누구야?", "알베도 돌파 재료 뭐야?"):
+        # '알베도 돌파 재료 뭐야?'는 심화 1-1부터 육성 재료 문서로 답한다 (tests/test_info_route.py)
+        for q in ("카즈하 좋아하는 음식 뭐야?", "알베도 생일 언제야?", "카즈하 성우 누구야?"):
             self.assertEqual(ROUTER.route(q).route, "unknown", q)
 
     def test_basic_info_still_lookup(self):
