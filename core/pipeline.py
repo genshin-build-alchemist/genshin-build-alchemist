@@ -67,6 +67,8 @@ class Chatbot:
             if rr.info_kind == "material_users":
                 return f"{rr.info_name}을(를) 육성 재료로 쓰는 캐릭터: {', '.join(answer)}"
             return answer[0] + "".join(f"\n- {a}" for a in answer[1:])     # 첫 줄(이름·종류)은 제목으로
+        if rr.route == "doc":                   # 1등 문서 제목을 출처로 (문서 검색은 순위가 틀릴 수 있어 어느 문서인지 보여 준다)
+            return f"{evidence[0]['title']} 문서에서 찾은 내용:\n{lines}" if evidence else lines
         if rr.route == "patch":
             if rr.character:
                 scope = f"{rr.version} 버전 {rr.character}" if rr.version else rr.character
@@ -89,6 +91,9 @@ class Chatbot:
                 return f"{version} 버전{who} 변경 기록을 데이터에서 찾지 못했어요. (수집된 버전: {versions})"
             if rr.route == "item":
                 return "질문에 맞는 무기·성유물을 데이터에서 찾지 못했어요. 이름을 넣어 다시 물어봐 주세요."
+            if rr.route == "doc":
+                who = f"{rr.character}의 " if rr.character else ""
+                return f"{who}질문에 맞는 문서를 데이터에서 찾지 못했어요."
             if rr.route == "info":
                 if rr.info_kind == "domain_reward":
                     return f"{rr.info_name} 파밍 비경을 데이터에서 찾지 못했어요."

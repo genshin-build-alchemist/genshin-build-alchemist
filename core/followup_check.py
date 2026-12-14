@@ -10,47 +10,13 @@
 """
 import argparse
 import json
-import math
-import re
 from collections import Counter
 from pathlib import Path
 
+from core.doc_search import Bm25
 from core.followup import rewrite_followup
 from core.kb import load_kb
 from core.router import Router
-
-
-def bigrams(text):
-    t = re.sub(r"\s+", "", str(text).lower())
-    return [t[i:i + 2] for i in range(len(t) - 1)]
-
-
-class Bm25:
-    """문서 제목 + 본문의 글자 2-gram BM25 (k1=1.2, b=0.75)."""
-
-    def __init__(self, docs, k1=1.2, b=0.75):
-        self.ids = [d["doc_id"] for d in docs]
-        self.tfs = [Counter(bigrams(d["title"] + " " + d["text"])) for d in docs]
-        self.lens = [sum(tf.values()) for tf in self.tfs]
-        self.avg = sum(self.lens) / len(self.lens)
-        df = Counter(g for tf in self.tfs for g in tf)
-        n = len(docs)
-        self.idf = {g: math.log(1 + (n - c + 0.5) / (c + 0.5)) for g, c in df.items()}
-        self.k1, self.b = k1, b
-
-    def search(self, query, k=5):
-        q = Counter(bigrams(query))
-        scores = []
-        for i, tf in enumerate(self.tfs):
-            s = 0.0
-            norm = self.k1 * (1 - self.b + self.b * self.lens[i] / self.avg)
-            for g, qc in q.items():
-                f = tf.get(g)
-                if f:
-                    s += self.idf[g] * f * (self.k1 + 1) / (f + norm)
-            scores.append(s)
-        top = sorted(range(len(scores)), key=lambda i: -scores[i])[:k]
-        return [self.ids[i] for i in top]
 
 
 def score(ranked, gold):
@@ -79,7 +45,7 @@ def main(argv=None):
         methods[rw.method] += 1
         row = []
         for name, query in (("앞+지금", f"{q['previous']} {q['question']}"), ("다시 쓰기", rw.question)):
-            h1, h5, rr = score(bm.search(query), set(q["gold_docs"]))
+            h1, h5, rr = score([bm.ids[i] for i, _ in bm.search(query)], set(q["gold_docs"]))
             totals[name][0] += h1
             totals[name][1] += h5
             totals[name][2] += rr

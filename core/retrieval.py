@@ -14,6 +14,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from core.doc_search import search_docs
 from core.kb import slot_label
 from core.validate import recheck_reasons
 
@@ -208,8 +209,18 @@ def retrieve(rr, kb, pool=None, filter_mode=None):
         chars = filter_characters(rr.conditions, pool, filter_mode or FILTER_MODE)
         return [_ev("character", c["name"], character_line(c), c) for c in chars]
 
+    if rr.route == "doc":                                # 문서 검색 경로 (심화 2단계, core/doc_search.py)
+        return search_docs(rr.question, kinds=rr.doc_kinds, character=rr.character, slot=rr.slot)
+
     if rr.route == "patch":
         records = patch_records(rr, kb)
+        if not records and rr.character:
+            # '사이노 명의 자리에 달 감전 반응이 추가된 변경 알려줘': 버전이 없고 '추가'가 신규 목록으로 읽혀 규칙 검색이 비었다
+            # -> 그 캐릭터의 패치 문서를 문서 검색으로 찾고, 경로를 doc으로 바꿔 문장 답으로 처리한다
+            docs = search_docs(rr.question, kinds=("patch",), character=rr.character, version=rr.version)
+            if docs:
+                rr.route, rr.doc_kinds = "doc", ("patch",)
+            return docs
         # 기록이 적으면(한 캐릭터·한 무기) 바뀌기 전 → 후 본문을 근거로, 많으면 한 줄 요약으로
         # 신규·삭제 기록은 본문이 '신규 추가됨' 한 줄뿐이라 늘 한 줄 요약으로 쓴다
         detail = len(records) <= PATCH_DETAIL_MAX
