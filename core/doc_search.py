@@ -1,0 +1,103 @@
+"""문서 검색 경로(doc)의 검색 (심화 2단계).
+
+이름이나 조건만으로 답이 정해지지 않아 문서 내용을 찾아야 하는 질문을 맡는다.
+  - 스킬·명의 자리: '나히다 원소 폭발 알려줘', '라이덴 쇼군 명의 자리 알려줘'
+  - 설명으로 묻는 질문: '적에게 스칸다 씨앗을 새기는 스킬이 뭐야?', '화염 슬라임을 던지는 츄츄족 뭐야?'
+  - 패치 기록이 규칙으로 안 찾아질 때: '사이노 명의 자리에 달 감전 반응이 추가된 변경 알려줘'
+
+지금 검색은 임시 낱말 검색(글자 2-gram BM25, 표준 라이브러리만)이다.
+라우터가 넘긴 문서 종류·캐릭터·버전으로 먼저 거르고(메타데이터 필터) 그 안에서 점수를 매긴다.
+하이브리드(2-1, BM25 + 벡터 + 결합)가 생기면 search_docs()의 안쪽만 바꾸면 된다. 반환 형식은 그대로:
+  [{'kind', 'title', 'text', 'doc_id', 'data'(문서 메타데이터), 'score'}]
+"""
+import json
+import math
+import re
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+
+from core.kb import DATA_DIR
+
+DOC_KINDS = ("talent", "constellation", "patch", "weapon", "artifact", "domain", "enemy", "material")
+DOC_TOP_K = 3             # 근거로 넘길 문서 수 (명의 자리 문서가 길어서 작은 모델 프롬프트를 생각해 3개)
+
+
+def bigrams(text):
+    """글자 2-gram (띄어쓰기 무시). '나히다의' -> ['나히', '히다', '다의']: 조사가 붙어도 겹치는 조각이 남는다."""
+    t = re.sub(r"\s+", "", str(text).lower())
+    return [t[i:i + 2] for i in range(len(t) - 1)]
+
+
+class Bm25:
+    """문서 제목 + 본문의 글자 2-gram BM25 (k1=1.2, b=0.75). idf는 전체 문서로, 점수는 후보 문서만."""
+
+    def __init__(self, docs, k1=1.2, b=0.75):
+        self.docs = docs
+        self.ids = [d["doc_id"] for d in docs]
+        self.tfs = [Counter(bigrams(d["title"] + " " + d["text"])) for d in docs]
+        self.lens = [sum(tf.values()) for tf in self.tfs]
+        self.avg = sum(self.lens) / max(len(self.lens), 1)
+        df = Counter(g for tf in self.tfs for g in tf)
+        n = len(docs)
+        self.idf = {g: math.log(1 + (n - c + 0.5) / (c + 0.5)) for g, c in df.items()}
+        self.k1, self.b = k1, b
+
+    def score(self, i, query_grams):
+        tf = self.tfs[i]
+        norm = self.k1 * (1 - self.b + self.b * self.lens[i] / self.avg)
+        s = 0.0
+        for g, qc in query_grams.items():
+            f = tf.get(g)
+            if f:
+                s += self.idf[g] * f * (self.k1 + 1) / (f + norm)
+        return s
+
+    def search(self, query, k=5, candidates=None):
+        """-> [(문서 번호, 점수)] 점수 큰 순. candidates: 점수를 매길 문서 번호 (없으면 전체)."""
+        q = Counter(bigrams(query))
+        pool = range(len(self.docs)) if candidates is None else candidates
+        scored = [(i, self.score(i, q)) for i in pool]
+        scored = [x for x in scored if x[1] > 0]
+        return sorted(scored, key=lambda x: -x[1])[:k]
+
+
+@lru_cache(maxsize=4)
+def load_index(path=None):
+    """documents_ko.jsonl 중 문서 검색 대상(DOC_KINDS) -> Bm25. 파일이 없으면 None (근거 없음으로 처리)."""
+    path = Path(path or DATA_DIR / "docs" / "documents_ko.jsonl")
+    if not path.exists():
+        return None
+    with open(path, encoding="utf-8") as f:
+        docs = [d for d in (json.loads(line) for line in f if line.strip()) if d["kind"] in DOC_KINDS]
+    return Bm25(docs)
+
+
+def _evidence(doc, score):
+    return {"kind": doc["kind"], "title": doc["title"], "text": doc["text"], "doc_id": doc["doc_id"],
+            "data": doc["metadata"], "score": round(score, 4)}
+
+
+def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
+    """질문 -> 근거 문서 목록.
+    kinds·character·version: 라우터가 정한 메타데이터 필터 (캐릭터는 metadata.name, 버전은 patch 문서의 version).
+    slot: 스킬 부분('원소 폭발', '고유 특성 2'). 맞는 문서를 맨 앞에 둔다 (이름+부분으로 묻는 질문은 답이 정해져 있다)."""
+    index = load_index(path)
+    if index is None:
+        return []
+    kinds = tuple(kinds or DOC_KINDS)
+    candidates = [i for i, d in enumerate(index.docs)
+                  if d["kind"] in kinds
+                  and (character is None or d["metadata"].get("name") == character)
+                  and (version is None or d["kind"] != "patch" or d["metadata"].get("version") == version)]
+    if not candidates:
+        return []
+    first = []
+    if slot:
+        first = [i for i in candidates if index.docs[i]["metadata"].get("slot") == slot]
+    ranked = index.search(question, k=k + len(first), candidates=candidates)
+    if not ranked and character:                    # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
+        ranked = [(i, 0.0) for i in candidates[:k]]
+    scores = dict(ranked)
+    order = first + [i for i, _ in ranked if i not in first]
+    return [_evidence(index.docs[i], scores.get(i, 0.0)) for i in order[:k]]

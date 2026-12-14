@@ -1,0 +1,89 @@
+"""문서 검색(doc) 경로 (심화 2단계): 스킬·명의 자리 질문과 이름 없는 설명 질문을 문서 검색으로 보낸다.
+
+12/14 준규님 DEV 비교에서 '나히다 원소 폭발 알려줘'가 lookup으로 가서 원소 '풀'로 답했다 -> 이 테스트로 막는다.
+실행: python3 -m unittest tests.test_doc_route -v
+"""
+import unittest
+
+from core.answer import LLMAnswerer
+from core.kb import load_kb
+from core.pipeline import Chatbot
+from core.retrieval import retrieve
+from core.router import Router
+
+KB = load_kb()
+ROUTER = Router(KB)
+BOT = Chatbot(KB)
+
+
+def top(q):
+    return [e["doc_id"] for e in retrieve(ROUTER.route(q), KB)]
+
+
+class DocRouteTest(unittest.TestCase):
+    def test_talent_with_character(self):
+        rr = ROUTER.route("나히다 원소 폭발 알려줘")
+        self.assertEqual((rr.route, rr.doc_kinds, rr.character, rr.slot), ("doc", ("talent",), "나히다", "원소 폭발"))
+        self.assertEqual(top("나히다 원소 폭발 알려줘")[0], "talent:nahida:combat3")
+        self.assertEqual(top("푸리나 고유 특성 2는?")[0], "talent:furina:passive2")
+        self.assertEqual(top("코코미 원소 스킬 알려줘")[0], "talent:sangonomiyakokomi:combat2")     # 별명
+
+    def test_constellation_with_character(self):
+        rr = ROUTER.route("라이덴 쇼군 명의 자리 알려줘")
+        self.assertEqual((rr.route, rr.doc_kinds), ("doc", ("constellation",)))
+        self.assertEqual(top("라이덴 쇼군 명의 자리 알려줘"), ["constellation:raidenshogun"])
+
+    def test_data_routes_unchanged(self):
+        self.assertEqual(ROUTER.route("나히다 원소 뭐야?").route, "lookup")
+        self.assertEqual(ROUTER.route("카즈하 특성 재료").info_kind, "growth")
+        self.assertEqual(ROUTER.route("카즈하 성유물 추천해줘").route, "build")
+        self.assertEqual(ROUTER.route("몬드 5성 캐릭터 누구 있어?").route, "filter")
+        self.assertEqual(ROUTER.route("활 쓰는 4성 누구 있어?").route, "filter")
+        self.assertEqual(ROUTER.route("치명타 올려주는 활 뭐야?").route, "item")
+        self.assertEqual(ROUTER.route("츄츄 궁수 드랍 뭐야?").route, "info")
+        self.assertEqual(ROUTER.route("안개구름 속의 금단 나오는 비경 어디야?").route, "info")     # 재료 + 나오는 비경
+
+    def test_description_without_name(self):
+        cases = {
+            "적에게 스칸다 씨앗을 새기는 스킬이 뭐야?": "talent",
+            "야수 요정 폭도가 떨어뜨리는 4성 소재 뭐야?": "material",      # '4성'이 있어도 캐릭터 조건 검색이 아님
+            "「창의」 특성 책 나오는 비경 어디야?": "domain",
+            "번개 원소가 깃든 해머를 쓰는 우인단 병사는?": "enemy",          # '쓰는'이 있어도 캐릭터를 묻지 않음
+        }
+        for q, kind in cases.items():
+            rr = ROUTER.route(q)
+            self.assertEqual((rr.route, rr.doc_kinds), ("doc", (kind,)), q)
+
+    def test_name_inside_description(self):
+        rr = ROUTER.route("화염 슬라임을 던지는 츄츄족 뭐야?")        # 화염 슬라임이 아니라 츄츄족을 묻는다
+        self.assertEqual((rr.route, rr.doc_kinds), ("doc", ("enemy",)))
+        self.assertEqual(top("화염 슬라임을 던지는 츄츄족 뭐야?")[0], "enemy:hilichurlgrenadier")
+
+    def test_weapon_description_stays_item(self):
+        for q in ("원소전투 스킬을 쓸 때마다 카구라의 춤 스택이 쌓이는 법구는?",
+                  "적을 쓰러뜨릴 때 공격력이 일정 시간 강화되고 이 효과가 여러 번 중첩되는 4성 한손검은?"):
+            self.assertEqual(ROUTER.route(q).route, "item", q)
+
+    def test_patch_falls_back_to_doc_search(self):
+        r = BOT.ask("사이노 명의 자리에 달 감전 반응이 추가된 변경 알려줘")
+        self.assertEqual(r["route"], "doc")
+        self.assertEqual(r["evidence"][0]["doc_id"], "patch:5.8:constellations:cyno")
+
+    def test_answer_and_message(self):
+        r = BOT.ask("나히다 원소 폭발 알려줘")
+        self.assertTrue(r["found"] and r["answer"])
+        self.assertTrue(r["message"].startswith("나히다 원소 폭발"))
+        self.assertEqual(BOT.ask("카즈하 원소 폭발 알려줘")["evidence"][0]["doc_id"], "talent:kaedeharakazuha:combat3")
+
+    def test_model_empty_answer_falls_back(self):
+        llm = LLMAnswerer(lambda prompt, **kw: "[]")
+        r = Chatbot(KB, llm).ask("나히다 원소 폭발 알려줘")
+        self.assertTrue(r["answer"])                     # 모델이 []여도 1등 문서 앞줄로 답한다
+
+    def test_followup_goes_to_doc(self):
+        r = BOT.ask("그 캐릭터 명의 자리는?", previous="나히다 원소 스킬 알려줘")
+        self.assertEqual((r["route"], r["evidence"][0]["doc_id"]), ("doc", "constellation:nahida"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -123,7 +123,7 @@ def parse_list_answer(text):
 # ── 문장 답 모드 (patch, item) ─────────────────────────────────
 # rag_v4는 이름·값만 뽑는 프롬프트라 "뭐 바뀌었어?", "효과 뭐야?" 같은 질문에 빈 답을 낸다.
 # 이 경로들은 근거를 요약한 짧은 문장 목록으로 답한다. 목록 형식은 그대로라 API·화면은 바뀌지 않는다.
-TEXT_ROUTES = ("patch", "item")
+TEXT_ROUTES = ("patch", "item", "doc")      # doc: 스킬·명의 자리·설명 질문 문서 검색 (심화 2단계)
 TEXT_MAX_NEW_TOKENS = 320          # 문장 5개까지 (이름 목록용 160으로는 잘린다)
 TEXT_TOTAL_CHARS = 3600            # 근거 전체 글자 수 상한. 근거가 적으면 1개당 더 길게 넣는다
 TEXT_LINE_CHARS = 300              # 근거 한 줄 상한 (스킬 설명 한 줄이 600자를 넘기도 한다)
@@ -374,6 +374,14 @@ INFO_LINE_LABELS = ("돌파 재료", "특성 재료", "지역", "추천 원소",
                     "다른 이름", "획득 비경", "획득처")
 
 
+def doc_fallback_answer(evidence, limit=4):
+    """문서 검색(doc) 답을 모델 없이: 1등 문서의 제목 + 본문 앞줄 몇 개 (모의 답변기, 모델이 []로 답했을 때)."""
+    if not evidence:
+        return []
+    rows = [r.strip() for r in str(evidence[0]["text"]).split("\n") if r.strip()]
+    return [_cut(r, TEXT_LINE_CHARS) for r in rows[:limit]]
+
+
 def info_answer(rr, evidence):
     """info 경로 답 (심화 1-1): 모델 없이 문서의 정해진 줄을 그대로. 정답이 데이터에 있는 질문이라 지어낼 여지를 없앤다.
     - 문서 1개: 첫 줄(이름·종류) + 'label: 값' 줄들
@@ -455,10 +463,12 @@ def lookup_from_data(rr, evidence):
 
 class MockAnswerer:
     name = "mock-rule"
-    sentence_routes = ("info",)
+    sentence_routes = ("info", "doc")
 
     def answer(self, question, rr, evidence):
         """모델 없이 근거에서 바로 답을 만든다 (테스트·데모용). 조회는 값, 조건은 이름, 패치·빌드는 근거 문장."""
+        if rr.route == "doc":
+            return doc_fallback_answer(evidence)
         if rr.route == "info":
             return info_answer(rr, evidence)
         data = [e["data"] for e in evidence]
@@ -627,6 +637,8 @@ class LLMAnswerer:
                 answer = patch_fallback_answer(question, evidence) or []
             if not answer and rr.route == "item":
                 answer = item_fallback_answer(question, evidence) or []
+            if not answer and rr.route == "doc":       # 근거가 있는데 []: 1등 문서 앞줄을 그대로
+                answer = doc_fallback_answer(evidence)
             return answer
         if rr.route == "lookup" and self.method in DATA_LOOKUP_METHODS:   # 조회도 데이터 그대로 (rag_v6)
             self.last_raw = ""
