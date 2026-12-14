@@ -67,6 +67,9 @@ CHARACTER_WEAPON_RE = re.compile(r"무기\s?(를|는|가)?\s?(뭐\s?)?(써|쓰|�
 OUT_OF_DATA_RE = re.compile(r"좋아하는|싫어하는|좋아해|싫어해|생일|성우|취미|나이|몇 ?살|음식|키가|키는|신장|가족|"
                             r"성격|대사|스토리|명함|의상|코스튬")
 # 캐릭터 육성 재료를 묻는 말 (심화 1-1: growth 문서가 생겨서 '재료'는 더 이상 데이터 밖이 아니다). build보다 먼저 본다
+# 캐릭터 + 특성 책 + 비경: '푸리나 특성 책 나오는 비경 어디야?' -> 그 캐릭터 특성 책이 나오는 비경 (12/14 준규님 DEV domain-05)
+BOOK_RE = re.compile(r"특성 ?(책|재료|소재)|(?<![가-힣])책")
+BOOK_FARM_RE = re.compile(r"비경|어디서|어디에서|파밍")
 GROWTH_RE = re.compile(r"재료|레벨업 ?(재료|소재)|육성 ?소재|돌파 ?소재|특성 ?소재")
 # 어디서 얻는지 묻는 말: '청록색 그림자 어디서 파밍해?' -> 그 성유물이 나오는 비경, '바다 불로초 어디서 구해?' -> 드랍하는 적
 FARM_RE = re.compile(r"어디서|어디에서|파밍|비경|얻|구해|구하|드랍|드롭|나와|나오는|떨어|주는 ?(적|몹|보스)|누가")
@@ -117,7 +120,7 @@ class RouteResult:
     patch_added: bool = False                   # patch 질문이 '신규·추가'를 물었는지
     item: str = None                            # item 질문에 나온 무기·성유물 이름 (없으면 벡터 검색)
     item_kind: str = None                       # 'weapon' / 'artifact'
-    info_kind: str = None                       # info: 'growth' / 'domain' / 'enemy' / 'material' / 'domain_reward' / 'material_users'
+    info_kind: str = None                       # info: 'growth' / 'growth_domain' / 'domain' / 'enemy' / 'material' / 'domain_reward' / 'material_users'
     info_name: str = None                       # info: 찾을 이름 (캐릭터·비경·적·재료, domain_reward는 성유물)
     farm: bool = False                          # info: '어디서·드랍' 같은 말이 있었는지 (재료 -> 드랍하는 적도)
     doc_kinds: tuple = ()                       # doc: 찾을 문서 종류 (talent, constellation, ...)
@@ -252,6 +255,9 @@ class Router:
             return RouteResult("patch", character=character, version=version, patch_folder=folder,
                                patch_added=any(w in text for w in ADDED_WORDS))
         if character:
+            if BOOK_RE.search(text) and BOOK_FARM_RE.search(text):
+                return RouteResult("info", character=character, info_kind="growth_domain", info_name=character,
+                                   question=text)
             if GROWTH_RE.search(text):                  # '카즈하 돌파 재료 뭐야?' (심화 1-1)
                 return RouteResult("info", character=character, info_kind="growth", info_name=character,
                                    question=text)

@@ -85,5 +85,29 @@ class DocRouteTest(unittest.TestCase):
         self.assertEqual((r["route"], r["evidence"][0]["doc_id"]), ("doc", "constellation:nahida"))
 
 
+class DevFeedbackTest(unittest.TestCase):
+    """12/14 준규님 코랩 DEV 비교에서 나온 문제."""
+
+    def test_talent_book_domain(self):                   # domain-05
+        r = BOT.ask("그 책 나오는 비경은 어디야?", previous="푸리나 특성 재료 알려줘")
+        self.assertEqual(r["search_question"], "푸리나 특성 책 나오는 비경은 어디야?")
+        self.assertEqual(r["evidence"][0]["doc_id"], "domain:domainofmasteryadmonishingengraving")
+        self.assertIn("「정의」의 가르침", r["message"])
+        self.assertEqual(ROUTER.route("카즈하 특성 재료 뭐야?").info_kind, "growth")     # 비경을 안 물으면 그대로
+
+    def test_patch_part_fallback(self):                  # patch-05: 근거는 맞는데 모델이 []
+        llm = LLMAnswerer(lambda prompt, **kw: "[]", method="rag_v6")
+        r = Chatbot(KB, llm).ask("그때 카치나 명의 자리도 추가됐어?", previous="5.0에 추가된 캐릭터 알려줘")
+        self.assertTrue(r["answer"] and "명의 자리" in r["answer"][0])
+
+    def test_doc_prompt_examples(self):                  # 모델이 [] 29개: doc 경로는 스킬·명의 자리 예시로
+        prompts = []
+        gen = lambda prompt, **kw: prompts.append(prompt) or "[]"
+        Chatbot(KB, LLMAnswerer(gen)).ask("나히다 원소 폭발 알려줘")
+        Chatbot(KB, LLMAnswerer(gen)).ask("5.6에서 엠버 뭐 바뀌었어?")
+        self.assertIn("피슬 원소 폭발 알려줘", prompts[0])
+        self.assertNotIn("피슬 원소 폭발 알려줘", prompts[1])          # 패치·아이템은 기본 서비스 예시 그대로
+
+
 if __name__ == "__main__":
     unittest.main()

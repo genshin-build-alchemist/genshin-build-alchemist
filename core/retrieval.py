@@ -296,6 +296,12 @@ def info_evidence(rr, kb):
                         for label in ("돌파 재료 (1~6단계 합계)", "특성 재료 (특성 1개 Lv.2~10 합계)")
                         for x in _line(d, label).split(","))]
         return [_info_ev(d) for d in users[:INFO_MAX]]
+    if rr.info_kind == "growth_domain":             # 캐릭터 -> 특성 책(특성 재료 첫 칸) -> 그 책이 나오는 비경
+        growth = docs.get("growth", {}).get(rr.info_name)
+        books = (growth or {}).get("metadata", {}).get("talent_materials") or []
+        book = docs.get("material", {}).get(books[0]) if books else None
+        domain = docs.get("domain", {}).get((book or {}).get("metadata", {}).get("domain") or "")
+        return [_info_ev(domain), _info_ev(book)] if domain else []
     doc = docs.get(rr.info_kind, {}).get(rr.info_name)
     if not doc:
         return []

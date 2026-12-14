@@ -14,6 +14,7 @@ from dataclasses import dataclass
 # 앞 질문을 가리키는 말. 지우고 그 자리에 앞 질문의 주어를 넣는다
 POINTER_RE = re.compile(r"(?:^|\s)(그럼|그러면|그리고|그때|그거|그것|그건|걔|얘|"
                         r"그 ?(?:캐릭터|캐릭|세트|무기|성유물|비경|적|몹|보스|재료|책|소재))(?=\s|$|[은는이가도을를의])")
+THING_POINTER_RE = re.compile(r"그 ?(책|재료|소재)")
 VERSION_RE = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.])")
 # 이름만 남은 질문('카치나는?', '그럼 북풍의 고리는?')인지 볼 때 이름 뒤에 붙어도 되는 말
 BARE_TAIL_RE = re.compile(r"^\s*(?:은|는|도|이랑|랑|하고)?\s*(?:어때|어때요|뭐야|는요|요)?\s*[?？.!]*\s*$")
@@ -58,6 +59,14 @@ def rewrite_followup(router, previous, question):
     q_name, q_span = find_subject(router, question)
     prev_version = VERSION_RE.search(previous)
     rest = _strip_pointers(question)
+    # '그 책·그 재료·그 소재'는 앞 주어(캐릭터)가 아니라 그 캐릭터의 재료를 가리킨다
+    # '푸리나 특성 재료 알려줘' + '그 책 나오는 비경은 어디야?' -> '푸리나 특성 책 나오는 비경은 어디야?' (12/14 DEV domain-05)
+    thing = THING_POINTER_RE.search(question)
+    if thing and prev_span and not q_name and prev_name in {full for full, _ in router.name_patterns}:
+        noun = "특성 책" if thing.group(1) == "책" else thing.group(1)
+        candidate = re.sub(r"\s+", " ", POINTER_RE.sub(" ", question.replace(thing.group(), f"{prev_span} {noun}", 1))).strip()
+        if router.route(candidate).route != "unknown":
+            return Rewrite(candidate, "fill")
 
     if q_name and prev_span and q_name != prev_name and BARE_TAIL_RE.match(rest.replace(q_span, "", 1)):
         # 주어만 바뀐 질문: 앞 질문에서 주어만 바꾼다 ('그럼 카치나는?' -> '카치나 명의 자리 알려줘')
