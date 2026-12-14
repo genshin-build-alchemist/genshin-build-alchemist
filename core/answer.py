@@ -208,9 +208,21 @@ def patch_added_answer(rr, evidence):
 def patch_fallback_answer(question, evidence, limit=5):
     """모델이 패치 근거를 받고도 []로 답했을 때 근거에서 바로 뽑은 줄 (질문이 특정 부분을 물었으면 None).
     예) '5.6에서 엠버 뭐 바뀌었어?' -> '일반 공격 이름: 일반 공격·신궁 → 명사수'"""
-    if any(w in question for w in PATCH_PART_WORDS):
-        return None
     patches = [e for e in evidence if e.get("kind") == "patch" and e.get("data")]
+    parts = [w for w in PATCH_PART_WORDS if w in question]
+    if parts:
+        # 특정 부분을 물었으면 그 부분의 패치 기록만 (없으면 None: 다른 부분으로 답하지 않는다)
+        # 예) '5.0 카치나 명의 자리도 추가됐어?' -> '카치나 - 명의 자리: 신규 추가됨' (12/14 준규님 DEV patch-05)
+        patches = [e for e in patches if any(w in str(e["text"]).split("\n")[0] for w in parts)]
+        if not patches:
+            return None
+        lines = []
+        for e in patches:
+            rows = [r.strip() for r in str(e["text"]).split("\n") if r.strip()]
+            head = re.sub(r"^\[[^\]]*\]\s*", "", rows[0])
+            body = [r[2:].strip() for r in rows[1:] if r.startswith("- ")] or rows[1:]
+            lines += [f"{head}: {b}" for b in body] or [head]
+        return [_cut(l, TEXT_LINE_CHARS) for l in lines[:limit]]
     if not patches:
         return None
     if len(patches) > 5:
@@ -329,10 +341,18 @@ def clean_build_explain(text, notes, character=""):
     return t
 
 
-def build_text_prompt(question, evidence):
-    """문장 답 프롬프트: 규칙 + 예시 4개 + 근거 + 질문."""
+def load_doc_examples():
+    """문서 검색(doc) 경로 문장 답 예시를 core/doc_examples.json에서 읽는다."""
+    with open(Path(__file__).with_name("doc_examples.json"), encoding="utf-8") as f:
+        return json.load(f)["examples"]
+
+
+def build_text_prompt(question, evidence, route=None):
+    """문장 답 프롬프트: 규칙 + 예시 + 근거 + 질문.
+    route='doc'이면 스킬·명의 자리·설명 질문 예시(doc_examples.json)를 쓴다 (12/14 준규님 DEV: doc 경로에서 모델이 []를 자주 냄).
+    패치·아이템은 기본 서비스와 같은 예시 (text_examples.json)."""
     blocks = [TEXT_RULES]
-    for ex in load_text_examples():
+    for ex in (load_doc_examples() if route == "doc" else load_text_examples()):
         answer = json.dumps(ex["answer"], ensure_ascii=False)
         blocks.append(f"[예시 근거]\n{context_text(ex['evidence'])}\n예시 질문: {ex['question']}\n예시 답: {answer}")
     many_patches = len(evidence) > 5 and all(e.get("kind") == "patch" and e.get("data") for e in evidence)
@@ -392,6 +412,9 @@ def info_answer(rr, evidence):
         return [f"{e['title']} ({e['text'].split(chr(10))[1]})" for e in evidence]
     if rr.info_kind == "material_users":
         return [e["data"].get("name") or e["title"] for e in evidence]
+    if rr.info_kind == "growth_domain":             # [비경 (지역·요일), 특성 책]
+        domain, book = evidence[0], evidence[1] if len(evidence) > 1 else None
+        return [f"{domain['title']} ({domain['text'].split(chr(10))[1]})"] + ([f"특성 책: {book['title']}"] if book else [])
     main, rest = evidence[0], evidence[1:]
     lines = main["text"].split("\n")
     out = [lines[0]] + [line for line in lines[1:] if line.split(": ", 1)[0].split(" (")[0] in INFO_LINE_LABELS
@@ -627,7 +650,7 @@ class LLMAnswerer:
             if fixed:                   # 신규 목록은 모델 없이 (빠르고 항상 근거 그대로)
                 self.last_raw = ""
                 return fixed
-            self.last_raw = self._generate(build_text_prompt(question, evidence),
+            self.last_raw = self._generate(build_text_prompt(question, evidence, rr.route),
                                            max_new_tokens=TEXT_MAX_NEW_TOKENS, stop_strings=None)
             answer = parse_text_answer(self.last_raw)
             self.last_dropped = []

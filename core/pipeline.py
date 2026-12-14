@@ -66,6 +66,8 @@ class Chatbot:
                 return f"{rr.info_name} 파밍 비경:\n{lines}"
             if rr.info_kind == "material_users":
                 return f"{rr.info_name}을(를) 육성 재료로 쓰는 캐릭터: {', '.join(answer)}"
+            if rr.info_kind == "growth_domain":
+                return f"{rr.info_name} 특성 책 비경:\n{lines}"
             return answer[0] + "".join(f"\n- {a}" for a in answer[1:])     # 첫 줄(이름·종류)은 제목으로
         if rr.route == "doc":                   # 1등 문서 제목을 출처로 (문서 검색은 순위가 틀릴 수 있어 어느 문서인지 보여 준다)
             return f"{evidence[0]['title']} 문서에서 찾은 내용:\n{lines}" if evidence else lines
@@ -99,6 +101,8 @@ class Chatbot:
                     return f"{rr.info_name} 파밍 비경을 데이터에서 찾지 못했어요."
                 if rr.info_kind == "material_users":
                     return f"{rr.info_name}을(를) 육성 재료로 쓰는 캐릭터를 데이터에서 찾지 못했어요."
+                if rr.info_kind == "growth_domain":
+                    return f"{rr.info_name}의 특성 책 비경을 데이터에서 찾지 못했어요."
                 return f"{rr.info_name}의 정보를 데이터에서 찾지 못했어요."
             return "데이터에서 답을 찾지 못했어요. 캐릭터 이름이나 조건을 확인해 주세요."
         if not answer:
