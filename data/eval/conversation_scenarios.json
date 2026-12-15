@@ -1,0 +1,49 @@
+{
+  "dataset_version": "conversation_v1",
+  "note": "심화 2-2 연속 질문 시나리오. 턴마다 기대하는 경로(route)·근거 문서(gold, 하나라도 근거에 있으면 통과)·다시 쓴 질문에 들어가야 할 낱말(contains). 검색 평가셋(search_v1) 문항과 겹치지 않게 새로 만들었다. 기획안 2-2 예시('그럼 무기는?', '5성만', '그거 효과는?')를 포함한다.",
+  "scenarios": [
+    {"id": "s01", "title": "캐릭터 바꾸고 스킬 부분 이어 묻기", "turns": [
+      {"q": "푸리나 명의 자리 알려줘", "route": "doc", "gold": ["constellation:furina"]},
+      {"q": "그럼 카치나는?", "route": "doc", "gold": ["constellation:kachina"], "contains": ["카치나", "명의 자리"]},
+      {"q": "고유 특성 1은?", "route": "doc", "gold": ["talent:kachina:passive1"], "contains": ["카치나"]},
+      {"q": "원소 폭발도 알려줘", "route": "doc", "gold": ["talent:kachina:combat3"], "contains": ["카치나"]}
+    ]},
+    {"id": "s02", "title": "지시어로 캐릭터 이어 받기 (3턴째 주어)", "turns": [
+      {"q": "나히다 원소 스킬 알려줘", "route": "doc", "gold": ["talent:nahida:combat2"]},
+      {"q": "그 캐릭터 명의 자리는?", "route": "doc", "gold": ["constellation:nahida"], "contains": ["나히다"]},
+      {"q": "고유 특성 1은?", "route": "doc", "gold": ["talent:nahida:passive1"], "contains": ["나히다"]}
+    ]},
+    {"id": "s03", "title": "빌드 추천에서 무기로 (기획안 예시)", "turns": [
+      {"q": "카즈하 성유물 추천해줘", "route": "build"},
+      {"q": "그럼 무기는?", "route": "build", "contains": ["카즈하", "무기"]},
+      {"q": "나히다는?", "route": "build", "contains": ["나히다"]}
+    ]},
+    {"id": "s04", "title": "조회에서 물은 항목 바꾸기", "turns": [
+      {"q": "나히다 원소 뭐야?", "route": "lookup", "field": "element"},
+      {"q": "무기는?", "route": "lookup", "field": "weapon", "contains": ["나히다"]},
+      {"q": "그럼 푸리나는?", "route": "lookup", "field": "weapon", "contains": ["푸리나"]}
+    ]},
+    {"id": "s05", "title": "조건 검색 좁히기 (기획안 예시 '5성만')", "turns": [
+      {"q": "불 원소 캐릭터 누구 있어?", "route": "filter"},
+      {"q": "5성만", "route": "filter", "contains": ["불", "5성"]}
+    ]},
+    {"id": "s06", "title": "육성 재료 -> 특성 책 비경 -> 다른 캐릭터", "turns": [
+      {"q": "푸리나 특성 재료 알려줘", "route": "info", "gold": ["growth:furina"]},
+      {"q": "그 책 나오는 비경은 어디야?", "route": "info", "gold": ["domain:domainofmasteryadmonishingengraving"], "contains": ["푸리나"]},
+      {"q": "카즈하는?", "route": "info", "gold": ["domain:domainofmasteryheartoftheflames"], "contains": ["카즈하", "비경"]}
+    ]},
+    {"id": "s07", "title": "패치 버전 이어 받기", "turns": [
+      {"q": "5.0에 추가된 캐릭터 알려줘", "route": "patch"},
+      {"q": "그때 카치나 명의 자리도 추가됐어?", "route": "patch", "gold": ["patch:5.0:constellations:kachina"], "contains": ["5.0", "카치나"]}
+    ]},
+    {"id": "s08", "title": "아이템 효과 -> 종류 -> 다른 아이템 (기획안 예시 '그거 효과는?')", "turns": [
+      {"q": "안개를 가르는 회광 알려줘", "route": "item", "gold": ["weapon:mistsplitterreforged"]},
+      {"q": "그거 효과는?", "route": "item", "gold": ["weapon:mistsplitterreforged"], "contains": ["안개를 가르는 회광"]},
+      {"q": "그럼 천공의 긍지는?", "route": "item", "gold": ["weapon:skywardpride"], "contains": ["천공의 긍지"]}
+    ]},
+    {"id": "s09", "title": "적 -> 드랍", "turns": [
+      {"q": "츄츄 궁수 알려줘", "route": "info", "gold": ["enemy:hilichurlshooter"]},
+      {"q": "그거 잡으면 뭐 나와?", "route": "info", "gold": ["enemy:hilichurlshooter"], "contains": ["츄츄 궁수"]}
+    ]}
+  ]
+}

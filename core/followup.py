@@ -14,6 +14,7 @@ from dataclasses import dataclass
 # 앞 질문을 가리키는 말. 지우고 그 자리에 앞 질문의 주어를 넣는다
 POINTER_RE = re.compile(r"(?:^|\s)(그럼|그러면|그리고|그때|그거|그것|그건|걔|얘|"
                         r"그 ?(?:캐릭터|캐릭|세트|무기|성유물|비경|적|몹|보스|재료|책|소재))(?=\s|$|[은는이가도을를의])")
+BUILD_TOPIC_RE = re.compile(r"^(무기|성유물|주옵션|파티|조합)\s*(?:은|는|도|는요|은요)?\s*[?？]*$")
 THING_POINTER_RE = re.compile(r"그 ?(책|재료|소재)")
 VERSION_RE = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.])")
 # 이름만 남은 질문('카치나는?', '그럼 북풍의 고리는?')인지 볼 때 이름 뒤에 붙어도 되는 말
@@ -61,6 +62,13 @@ def rewrite_followup(router, previous, question):
     rest = _strip_pointers(question)
     # '그 책·그 재료·그 소재'는 앞 주어(캐릭터)가 아니라 그 캐릭터의 재료를 가리킨다
     # '푸리나 특성 재료 알려줘' + '그 책 나오는 비경은 어디야?' -> '푸리나 특성 책 나오는 비경은 어디야?' (12/14 DEV domain-05)
+    # 빌드 추천 뒤에 추천 항목만 바꾼 질문: '카즈하 성유물 추천해줘' + '그럼 무기는?' -> '카즈하 무기 추천해줘'
+    # (기획안 2-2 예시. 그냥 주어를 채우면 '카즈하 무기는?'이 되어 무기 종류 조회로 간다)
+    topic = BUILD_TOPIC_RE.match(rest)
+    if topic and prev_span and not q_name and router.route(previous).route == "build":
+        candidate = f"{prev_span} {topic.group(1)} 추천해줘"
+        if router.route(candidate).route == "build":
+            return Rewrite(candidate, "fill")
     thing = THING_POINTER_RE.search(question)
     if thing and prev_span and not q_name and prev_name in {full for full, _ in router.name_patterns}:
         noun = "특성 책" if thing.group(1) == "책" else thing.group(1)
