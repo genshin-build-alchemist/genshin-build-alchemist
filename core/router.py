@@ -231,7 +231,10 @@ class Router:
         m = PASSIVE_RE.search(text)
         if m:
             return f"고유 특성 {m.group(1)}"
-        return next((slot for slot, pattern in TALENT_SLOTS if pattern.search(text)), None)
+        slot = next((slot for slot, pattern in TALENT_SLOTS if pattern.search(text)), None)
+        if slot is None and re.search(r"(?<![가-힣])스킬", text):
+            return "원소 스킬"                          # '라이덴 스킬은?': 그냥 '스킬'은 보통 원소 스킬(E)을 말한다 (나머지 스킬 문서도 뒤에 붙는다)
+        return slot
 
     def _after_name(self, text, name, patterns):
         """질문에서 그 이름이 끝난 뒤의 글자 (설명 속 이름인지 볼 때)."""
