@@ -75,6 +75,14 @@ class PhraseTest(unittest.TestCase):
         self.assertEqual(Chatbot(KB, m).ask("나히다 원소 뭐야?")["phrased_by"], "template")
         self.assertEqual(calls, [])
 
+    def test_tone_josa_spacing(self):
+        # 12/16 준규님 측정에서 나온 경우들
+        t, q = "아이테르는 한손검을 써요.", "아이테르는 어떤 무기를 써?"
+        self.assertEqual(check_phrase("아이테르는 한손 검을 써요!", ["한손검"], t, q), (True, ""))        # 띄어쓰기는 같은 값
+        self.assertEqual(check_phrase("아이테르는 한손검을 쓰고 있어.", ["한손검"], t, q)[1], "반말")
+        self.assertEqual(check_phrase("아이테르은 한손검을 써요.", ["한손검"], t, q)[1], "조사")
+        self.assertEqual(check_phrase("아이테르는 5성 캐릭터야!", ["5성"], "아이테르는 5성 캐릭터예요.", "아이테르 몇 성?")[1], "반말")
+
     def test_check_phrase_unit(self):
         self.assertEqual(check_phrase("", ["풀"], "나히다는 풀 원소 캐릭터예요.", "나히다 원소?"), (False, "빈 답"))
 

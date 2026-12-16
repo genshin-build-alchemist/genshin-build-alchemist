@@ -25,7 +25,9 @@ PHRASE_MIN_RATIO = 0.8         # 모델 문장 낱말 중 A 문장·질문·허�
 # 말투에만 쓰이는 낱말 (근거가 아니어도 된다)
 PHRASE_ALLOWED = ("캐릭터 원소 무기 사용 출신 지역 나라 성급 등급 모두 전부 다음 그리고 또한 바로 정답 "
                   "알려 드릴게요 드려요 있어요 이에요 예요 에요 써요 쓰는 다루는 다뤄요 쓰고 이고 해당 "
-                  "명이에요 명입니다 입니다 습니다 네요 군요 이랍니다 랍니다 조건 맞는 맞춰 찾았어요 찾았습니다 총")
+                  "명이에요 명입니다 입니다 습니다 네요 군요 이랍니다 랍니다 조건 맞는 맞춰 찾았어요 찾았습니다 총 "
+                  # 출신 지역을 말할 때 흔한 표현 (12/16 준규님 측정: '몬드에서 왔어요'가 낱말 확인에서 떨어짐)
+                  "에서 왔어요 왔습니다 고향 태어났어요 출신으로")
 
 FIELD_TEMPLATES = {
     "element": "{c} {v} 원소 캐릭터예요.",
@@ -116,14 +118,40 @@ def clean_phrase(raw):
     return text.strip().strip("\"'“”‘’").strip()
 
 
+# 반말 어미 (12/16 준규님 측정: 통과한 답에 "5성 캐릭터야!", "쓰고 있어"가 섞여 말투가 답마다 달랐다 -> 존댓말로 고정)
+CASUAL_END_RE = re.compile(r"(?:야|어|거야|이야|지|네|(?<!니)다|군)\s*[!.~]*\s*$|(?:야|어|지)[!.~]+\s")   # '~니다'는 존댓말
+PARTICLES = (("은", "는"), ("이", "가"), ("을", "를"))
+
+
+def _nospace(text):
+    return re.sub(r"\s+", "", str(text))
+
+
+def josa_errors(text, names):
+    """이름 뒤 조사가 받침과 안 맞는 곳. 예) '아이테르은' (받침 없음 -> '는'이 맞음)."""
+    bad = []
+    for name in names:
+        for with_b, without in PARTICLES:
+            wrong = without if has_batchim(name) else with_b
+            if re.search(rf"{re.escape(name)}{wrong}(?![가-힣])", text):
+                bad.append(f"{name}{wrong}")
+    return bad
+
+
 def check_phrase(text, answer, template, question, min_ratio=PHRASE_MIN_RATIO):
-    """C의 확인. -> (통과, 이유). 이유: '' / '빈 답' / '값 빠짐' / '숫자' / '낱말' / '길이'."""
+    """C의 확인. -> (통과, 이유). 이유: '' / '빈 답' / '값 빠짐' / '숫자' / '낱말' / '길이' / '반말' / '조사'."""
     if not text:
         return False, "빈 답"
     if len(text) > len(template) * 2 + 60:
         return False, "길이"
-    if any(str(v) not in text for v in answer):
+    if any(_nospace(v) not in _nospace(text) for v in answer):     # '한손 검'처럼 띄어 써도 같은 값 (12/16 값 빠짐 5개)
         return False, "값 빠짐"
+    if CASUAL_END_RE.search(text):
+        return False, "반말"
+    subject = re.match(r"^(.+?)(?:은|는|이|가)\s", template)       # 문구 틀 첫머리의 주어 ('아이테르는 ...')
+    names = [str(v) for v in answer] + ([subject.group(1)] if subject else [])
+    if josa_errors(text, names):
+        return False, "조사"
     allowed = f"{template}\n{question}\n{PHRASE_ALLOWED}"
     ok, why = ground_check(text, allowed, min_ratio)
     return (True, "") if ok else (False, why)
