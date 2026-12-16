@@ -487,6 +487,7 @@ def lookup_from_data(rr, evidence):
 class MockAnswerer:
     name = "mock-rule"
     sentence_routes = ("info", "doc")
+    last_answered_by = "data"       # 모의 답변기는 항상 근거에서 바로 만든다
 
     def answer(self, question, rr, evidence):
         """모델 없이 근거에서 바로 답을 만든다 (테스트·데모용). 조회는 값, 조건은 이름, 패치·빌드는 근거 문장."""
@@ -600,7 +601,8 @@ def clean_answer(pred, texts, cutoff=POST_CUTOFF):
 class LLMAnswerer:
     sentence_routes = TEXT_ROUTES + ("build", "info")   # 이 경로의 답은 문장 목록 (pipeline이 한 줄에 하나씩 보여 준다)
 
-    def __init__(self, generate_fn, name="llm", method="rag_v5_data", postprocess=True, explain_build=True):
+    def __init__(self, generate_fn, name="llm", method="rag_v5_data", postprocess=True, explain_build=True,
+                 phrase=False):
         """generate_fn: 프롬프트 -> 모델 글 함수 (core/llm.py). method: 프롬프트·답 방식 (기본 rag_v5_data)."""
         self.generate_fn = generate_fn
         self.name = name
@@ -609,6 +611,13 @@ class LLMAnswerer:
         self.explain_build = explain_build      # False면 빌드 '이유'에 카드 설명 원문을 그대로 쓴다 (모델 호출 없음)
         self.last_raw = ""          # 마지막 모델 원문 (오답 분석용)
         self.last_dropped = []      # 마지막 문장 답에서 근거 대조로 버린 문장 [(문장, 이유)] (rag_v6, 개선 전후 비교용)
+        # 마지막 답을 누가 썼는지: 'data'(근거를 그대로 보여 줌) / 'model'(모델이 쓴 문장·고른 값이 답에 들어감)
+        # 12/16 수현님: 화면에 📋 데이터 / 💬 모델 배지. 경로만으로는 못 정한다 (같은 patch도 신규 목록은 데이터, 변경 요약은 모델)
+        self.last_answered_by = "data"
+        # 조회·짧은 조건 답을 대화체로 다시 쓰기 (12/16, core/phrasing.py C). 모델을 한 번 더 부르므로 기본은 끔
+        self.phrase_enabled = phrase
+        self.last_phrase_raw = ""
+        self.last_phrase_check = ""     # 마지막 다시 쓰기 확인 결과 ('' 통과 / '값 빠짐' / '숫자' / '낱말' / ...)
 
     def _generate(self, prompt, **options):
         """generate_fn이 받을 수 있는 옵션(max_new_tokens, stop_strings)만 넘긴다 (노트북의 옛 generate(prompt)와도 호환)."""
@@ -620,9 +629,19 @@ class LLMAnswerer:
                 if not kwargs or i == len(tries) - 1:
                     raise
 
+    def phrase(self, question, template, answer):
+        """문구 틀 문장(template)을 모델이 대화체로 다시 쓴다. 확인을 통과하면 그 문장, 아니면 None (문구 틀을 쓴다)."""
+        from core.phrasing import PHRASE_MAX_NEW_TOKENS, check_phrase, clean_phrase, phrase_prompt
+        self.last_phrase_raw = self._generate(phrase_prompt(question, template),
+                                              max_new_tokens=PHRASE_MAX_NEW_TOKENS, stop_strings=None)
+        text = clean_phrase(self.last_phrase_raw)
+        ok, self.last_phrase_check = check_phrase(text, answer, template, question)
+        return text if ok else None
+
     def _build_answer(self, question, evidence):
         """빌드: 목록은 카드 그대로, '이유'만 모델 (실패하면 카드 설명 원문)."""
         self.last_raw = ""
+        self.last_answered_by = "data"
         card = next((e["data"] for e in evidence if e["kind"] == "build_card"), None)
         if not card:
             return []
@@ -632,13 +651,18 @@ class LLMAnswerer:
             if self.explain_build:
                 self.last_raw = self._generate(build_explain_prompt(card),
                                                max_new_tokens=BUILD_EXPLAIN_MAX_TOKENS, stop_strings=None)
-                notes = clean_build_explain(self.last_raw, notes, card.get("character", ""))
+                explained = clean_build_explain(self.last_raw, notes, card.get("character", ""))
+                if explained != notes:          # 모델이 다시 쓴 '이유'가 들어감 (실패하면 카드 설명 원문 = 데이터)
+                    self.last_answered_by = "model"
+                notes = explained
             lines.append(f"이유: {notes}")
         return lines
 
     def answer(self, question, rr, evidence):
         """경로별로 답을 만든다. 빌드: 카드 목록 + 모델 이유 / 패치·아이템: 모델 요약 문장
-        / 조건: rag_v5_data는 모델 없이 근거 이름 그대로 / 조회: 모델이 근거에서 값을 JSON 배열로."""
+        / 조건: rag_v5_data는 모델 없이 근거 이름 그대로 / 조회: 모델이 근거에서 값을 JSON 배열로.
+        누가 답을 썼는지는 self.last_answered_by ('data' / 'model')에 남긴다."""
+        self.last_answered_by = "data"
         if rr.route == "build":
             return self._build_answer(question, evidence)
         if rr.route == "info":          # 비경·적·육성 재료: 데이터 그대로 (모델 없음)
@@ -656,6 +680,8 @@ class LLMAnswerer:
             self.last_dropped = []
             if answer and self.method in GROUNDED_TEXT_METHODS:      # 근거 대조 (rag_v6)
                 answer, self.last_dropped = grounded_sentences(answer, evidence)
+            if answer:                  # 모델 문장이 남았으면 모델 답, 아래 대체 답(근거 줄)이면 데이터 답
+                self.last_answered_by = "model"
             if not answer and rr.route == "patch":     # 근거가 있는데 []: 근거 줄을 그대로 보여 준다
                 answer = patch_fallback_answer(question, evidence) or []
             if not answer and rr.route == "item":
@@ -673,6 +699,7 @@ class LLMAnswerer:
             return names
         self.last_raw = self._generate(build_prompt(question, evidence, self.method))
         pred = parse_list_answer(self.last_raw)
+        self.last_answered_by = "model"     # 조회·짧은 조건 목록: 근거에서 값을 고른 것이 모델
         if self.postprocess and rr.route in POST_ROUTES:
             pred = clean_answer(pred, [e["text"] for e in evidence if e["kind"] == "character"])
         return pred

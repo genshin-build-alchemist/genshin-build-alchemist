@@ -22,6 +22,16 @@ from core.kb import DATA_DIR
 DOC_KINDS = ("talent", "constellation", "patch", "weapon", "artifact", "domain", "enemy", "material")
 DOC_TOP_K = 3             # 근거로 넘길 문서 수 (명의 자리 문서가 길어서 작은 모델 프롬프트를 생각해 3개)
 
+# ── 근거 부족 판정 (심화 2-3) ─────────────────────────────────────
+# 이름 없이 설명으로 묻는 질문은 데이터에 답이 없어도 점수가 조금이라도 있는 문서를 가져온다
+# ('시간을 되돌리는 명의 자리 누구야?' -> 파루잔 명의 자리). 그런 근거로는 답하지 않는다.
+#  1. 1등 문서 점수 < DOC_MIN_SCORE
+#  2. 질문의 수치(%, pt, 초 등)가 1등 문서에 하나도 없음 ('공격력이 300% 오르는 고유 특성')
+# DOC_MIN_SCORE는 임시 BM25(글자 2-gram) 점수 기준이다. DEV 답 있는 설명 질문 최저 27.7,
+# insufficient_v1(답 없는 질문 16개)은 대부분 23 아래 -> 25. 하이브리드가 붙으면 그 점수로 다시 정한다.
+DOC_MIN_SCORE = 25.0
+QUESTION_NUMBER_RE = re.compile(r"(\d+(?:\.\d+)?)\s?(?:%|퍼센트|pt|초|배|회|번|개|명)")
+
 
 def bigrams(text):
     """글자 2-gram (띄어쓰기 무시). '나히다의' -> ['나히', '히다', '다의']: 조사가 붙어도 겹치는 조각이 남는다."""
@@ -76,6 +86,26 @@ def load_index(path=None):
 def _evidence(doc, score):
     return {"kind": doc["kind"], "title": doc["title"], "text": doc["text"], "doc_id": doc["doc_id"],
             "data": doc["metadata"], "score": round(score, 4)}
+
+
+def _has_numbers(doc, numbers):
+    text = doc["title"] + doc["text"]
+    return all(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in numbers)
+
+
+def judge_evidence(question, evidence, min_score=DOC_MIN_SCORE):
+    """설명 질문의 근거가 충분한지 -> (충분한지, 이유, 근거). 이유: '' / '점수' / '수치'.
+    질문에 수치가 있으면 그 수치가 모두 들어 있는 문서를 1등으로 올린다 (근거 안에 없으면 근거 부족).
+    예) 'HP가 60% 미만일 때 ... 회복하는 특성은?': 1등 데히야에는 60%가 없고 2등 라이오슬리에 있다 -> 라이오슬리를 1등으로"""
+    if not evidence or evidence[0].get("score", 0) < min_score:
+        return False, "점수", []
+    numbers = QUESTION_NUMBER_RE.findall(question)
+    if numbers:
+        hit = next((e for e in evidence if _has_numbers(e, numbers)), None)
+        if hit is None:
+            return False, "수치", []
+        evidence = [hit] + [e for e in evidence if e is not hit]
+    return True, "", evidence
 
 
 def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
