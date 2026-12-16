@@ -296,6 +296,48 @@
           ]
         }
       ]
+    },
+    {
+      "id": "s11",
+      "title": "대화 중 새 질문은 앞 주어를 붙이지 않기 (12/16 수현님 발견)",
+      "turns": [
+        {
+          "q": "7.0에서 사유 뭐 바뀌었어?",
+          "route": "patch"
+        },
+        {
+          "q": "나타 출신 4성 캐릭터",
+          "route": "filter",
+          "contains": [
+            "나타",
+            "4성"
+          ],
+          "not_contains": [
+            "사유",
+            "7.0"
+          ]
+        },
+        {
+          "q": "적에게 스칸다 씨앗을 새기는 스킬이 뭐야?",
+          "route": "doc",
+          "gold": [
+            "talent:nahida:combat2"
+          ],
+          "not_contains": [
+            "나타"
+          ]
+        },
+        {
+          "q": "원소 폭발은?",
+          "route": "doc",
+          "gold": [
+            "talent:nahida:combat3"
+          ],
+          "contains": [
+            "나히다"
+          ]
+        }
+      ]
     }
   ]
 }

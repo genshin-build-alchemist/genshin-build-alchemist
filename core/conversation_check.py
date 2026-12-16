@@ -32,6 +32,9 @@ def check_turn(turn, r, rr_field):
         why.append("근거가 나옴")
     if turn.get("gold") and not set(turn["gold"]) & set(ids):
         why.append("근거 없음" if not ids else "근거 다름")
+    extra = [w for w in turn.get("not_contains", []) if w in r["search_question"]]
+    if extra:                                          # 앞 질문 낱말이 새어 들어오면 안 되는 턴
+        why.append("앞 질문 낱말 " + ",".join(extra))
     missing = [w for w in turn.get("contains", []) if w not in r["search_question"]]
     if missing:
         why.append("낱말 빠짐 " + ",".join(missing))
