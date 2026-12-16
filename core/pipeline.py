@@ -14,6 +14,7 @@
 """
 from core.answer import MockAnswerer
 from core.followup import rewrite_followup
+from core.phrasing import PHRASE_FILTER_MAX, PHRASE_ROUTES, out_of_data_message, template_message
 from core.retrieval import retrieve
 from core.router import Router
 
@@ -39,13 +40,26 @@ class Chatbot:
         found = bool(evidence)
         # 근거가 없으면 모델을 부르지 않는다: 지어낸 답을 원천 차단
         answer = self.answerer.answer(search_question, rr, evidence) if found else []
+        # 답을 누가 썼는지 (12/16 수현님, 화면 배지): 모델 문장이 답에 들어갔으면 'model', 나머지(근거 그대로·안내 문구)는 'data'
+        answered_by = getattr(self.answerer, "last_answered_by", "data") if answer else "data"
         needs_recheck = any(e["kind"] == "recheck" for e in evidence)
+        message = self._message(rr, answer, evidence, found)
+        phrased_by = "template"
+        # C. 조회·짧은 조건 답을 모델이 대화체로 다시 쓰기 (GBA_PHRASE=1일 때만, 확인을 통과해야 쓴다. core/phrasing.py)
+        phrase = getattr(self.answerer, "phrase", None)
+        if (phrase and getattr(self.answerer, "phrase_enabled", False) and found and answer
+                and rr.route in PHRASE_ROUTES and len(answer) <= PHRASE_FILTER_MAX):
+            text = phrase(search_question, message, answer)
+            if text:
+                message, phrased_by = text, "model"
         return {
             "question": question,
             "search_question": search_question,     # 다시 쓴 질문 (후속 질문이 아니면 question과 같다)
+            "answered_by": answered_by,             # 'data' / 'model' (화면의 📋 데이터 / 💬 모델 배지)
             "route": rr.route,
             "answer": answer,
-            "message": self._message(rr, answer, evidence, found),
+            "message": message,
+            "phrased_by": phrased_by,               # 화면 문장을 누가 썼는지: 'template'(문구 틀) / 'model'(모델이 다시 씀, 확인 통과)
             "evidence": [{k: e.get(k) for k in ("kind", "title", "text", "doc_id")} for e in evidence],
             "found": found,
             "needs_recheck": needs_recheck,
@@ -94,6 +108,10 @@ class Chatbot:
             if rr.route == "item":
                 return "질문에 맞는 무기·성유물을 데이터에서 찾지 못했어요. 이름을 넣어 다시 물어봐 주세요."
             if rr.route == "doc":
+                if rr.insufficient == "수치":
+                    return "질문의 수치와 맞는 문서를 데이터에서 찾지 못했어요. 수치를 빼고 다시 물어봐 주세요."
+                if rr.insufficient:
+                    return "질문 설명에 충분히 맞는 문서를 데이터에서 찾지 못했어요. 이름을 넣어 다시 물어봐 주세요."
                 who = f"{rr.character}의 " if rr.character else ""
                 return f"{who}질문에 맞는 문서를 데이터에서 찾지 못했어요."
             if rr.route == "info":
@@ -104,13 +122,16 @@ class Chatbot:
                 if rr.info_kind == "growth_domain":
                     return f"{rr.info_name}의 특성 책 비경을 데이터에서 찾지 못했어요."
                 return f"{rr.info_name}의 정보를 데이터에서 찾지 못했어요."
-            return "데이터에서 답을 찾지 못했어요. 캐릭터 이름이나 조건을 확인해 주세요."
+            return out_of_data_message(rr) or "데이터에서 답을 찾지 못했어요. 캐릭터 이름이나 조건을 확인해 주세요."
         if not answer:
             return "근거는 찾았지만 질문에 맞는 답이 없어요."
         joined = ", ".join(answer)
         # 문장 답(실제 모델의 패치·아이템 답)은 한 줄에 하나씩. 모의 답변기는 이름 목록이라 아래 문구 그대로
         if rr.route in getattr(self.answerer, "sentence_routes", ()):
             return self._sentence_message(rr, answer, evidence)
+        templated = template_message(rr, answer, evidence)     # A. 문구 틀 (조회·조건 검색, 12/16)
+        if templated:
+            return templated
         if rr.route == "lookup":
             label = FIELD_KO.get(rr.asked_field)
             return f"{rr.character}의 {label}: {joined}" if label else f"{rr.character}: {joined}"

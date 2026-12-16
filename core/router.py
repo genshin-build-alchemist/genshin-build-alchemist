@@ -125,6 +125,7 @@ class RouteResult:
     farm: bool = False                          # info: '어디서·드랍' 같은 말이 있었는지 (재료 -> 드랍하는 적도)
     doc_kinds: tuple = ()                       # doc: 찾을 문서 종류 (talent, constellation, ...)
     slot: str = None                            # doc: 스킬 부분 ('원소 폭발', '고유 특성 2')
+    insufficient: str = None                    # doc: 근거 부족으로 답하지 않은 이유 ('점수' / '수치', 심화 2-3. retrieve가 채움)
     question: str = ""                          # 질문 원문 (item 벡터 검색에 쓴다)
 
 

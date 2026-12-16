@@ -56,6 +56,8 @@ class AskResponse(BaseModel):
     answer = 채점용 목록, message = 화면에 보여 줄 문장, found = 근거를 찾았는지."""
     question: str
     search_question: Optional[str] = None   # 심화 2-2: 후속 질문을 다시 쓴 질문 (칸 추가만, 기존 칸은 그대로)
+    answered_by: Optional[str] = None       # 'data'(근거 그대로) / 'model'(모델이 쓴 문장이 들어감). 화면 배지용 (12/16)
+    phrased_by: Optional[str] = None        # 화면 문장(message)을 누가 썼는지: 'template'(문구 틀) / 'model'(모델이 다시 씀, 12/16)
     route: str
     answer: list[str]
     message: str

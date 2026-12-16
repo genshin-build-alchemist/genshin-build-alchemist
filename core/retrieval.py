@@ -14,7 +14,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from core.doc_search import search_docs
+from core.doc_search import judge_evidence, search_docs
 from core.kb import slot_label
 from core.validate import recheck_reasons
 
@@ -210,7 +210,12 @@ def retrieve(rr, kb, pool=None, filter_mode=None):
         return [_ev("character", c["name"], character_line(c), c) for c in chars]
 
     if rr.route == "doc":                                # 문서 검색 경로 (심화 2단계, core/doc_search.py)
-        return search_docs(rr.question, kinds=rr.doc_kinds, character=rr.character, slot=rr.slot)
+        docs = search_docs(rr.question, kinds=rr.doc_kinds, character=rr.character, slot=rr.slot)
+        if not rr.character:                             # 이름 없는 설명 질문만 근거 부족을 본다 (심화 2-3)
+            ok, why, docs = judge_evidence(rr.question, docs)
+            if not ok:
+                rr.insufficient = why                    # pipeline 안내 문구용 ('점수' / '수치')
+        return docs
 
     if rr.route == "patch":
         records = patch_records(rr, kb)
