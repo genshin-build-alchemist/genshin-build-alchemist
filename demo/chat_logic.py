@@ -6,7 +6,7 @@ streamlit을 import하지 않는다 -> unittest로 검사한다 (tests/test_demo
 - user      : {id, role:"user", kind:"qa"|"build", text, uid?, time, date}
 - assistant : {id, role:"assistant", kind, status:"pending"|"ok"|"error", question, message, rich,
                notes:[{level:"warn"|"info"|"err"|"orange", text}], sources:[{k,t,id,x}], seconds, party?, uid?, steps?,
-               route?, items?, search_question?}   <- 마지막 3칸은 서버 답 카드에만 (answer_from_result)
+               route?, title?, items?, search_question?, chips?}   <- 마지막 5칸은 서버 답 카드에만 (answer_from_result)
 - guide     : {id, role:"guide", kind:"help"|"build_guide"|"build_ready", date, uid?}
   guide는 사용법·안내라서 나중에 DB 대화 기록에 저장하지 않는다 (saveable 참고)
 """
@@ -42,6 +42,22 @@ SERVER_DOWN_ERRORS = {client.MSG_SERVER_OFF, client.MSG_TIMEOUT}
 # 출처 패널 라벨: 근거 kind (core/retrieval.py) -> 한국어. 표에 없으면 원래 값
 KIND_LABELS = {"character": "캐릭터", "weapon": "무기", "artifact": "성유물", "patch": "패치",
                "build_card": "빌드", "recheck": "재확인"}
+
+# 답 출처 칩 (출처 버튼 옆 작은 글자 2개): 서버 칸 값 -> (칩 글자, 마우스를 올렸을 때 설명)
+#   answered_by : 답의 '값'을 누가 만들었나 (data = 자료 그대로 / model = 모델이 근거를 읽고 만듦)
+#   phrased_by  : 화면 '문장'을 누가 썼나 (template = 정해진 문구 틀 / model = 모델이 다듬음)
+ANSWER_CHIPS = {
+    "answered_by": {
+        "data":  ("내용 · 자료",
+                  "답의 값은 자료에 있는 것을 그대로 씁니다"),
+        "model": ("내용 · 모델",
+                  "모델이 근거를 읽고 값을 만들었습니다. 근거에 없는 내용은 답하지 않습니다"),
+    },
+    "phrased_by": {
+        "template": ("표현 · 기본 문장", "문장은 정해진 문구 틀로 만들었어요"),
+        "model":    ("표현 · 모델",      "문장은 모델이 다듬었어요"),
+    },
+}
 
 UID_RE = re.compile(r"^\d{9,10}$")    # 정규식: 처음(^)부터 끝($)까지 숫자(\d)만 9~10개
 
@@ -151,13 +167,71 @@ def answer_from_result(mid, question, result):
         notes.append(note("warn", NOT_FOUND))
     if data.get("needs_recheck"):
         notes.append(note("info", RECHECK))
-    # route · items · search_question 은 화면 표시와 다음 질문의 previous 고르기에 쓴다 (서버 칸을 그대로 실어 나름)
-    return assistant_message(mid, question, message=data.get("message", ""), notes=notes,
+    # 답 문장을 '제목 + 항목 목록'으로 나눈다 (화면 chat.js 가 항목이 2개 이상이면 목록으로 그린다)
+    message = data.get("message") or ""
+    head, items = split_message(message, data.get("answer"))
+    title = head if items else ""        # 못 나누면 head 는 원래 문장이라 제목으로 쓰지 않는다
+    # route · search_question 은 화면 표시와 다음 질문의 previous 고르기에 쓴다 (서버 칸을 그대로 실어 나름)
+    return assistant_message(mid, question, message=message, notes=notes,
                              sources=[source_item(ev) for ev in data.get("evidence") or []],
                              seconds=result.get("seconds"),
                              route=data.get("route"),                       # 경로 (lookup, filter, build …)
-                             items=data.get("answer") or [],                # 채점용 답 목록 (없으면 빈 목록)
-                             search_question=data.get("search_question"))   # 서버가 다시 쓴 질문 (후속 질문일 때)
+                             title=title,                                   # 목록 위 제목 (못 나누면 빈 글자)
+                             items=items,                                   # 나눠진 항목 (못 나누면 빈 목록)
+                             search_question=data.get("search_question"),   # 서버가 다시 쓴 질문 (후속 질문일 때)
+                             chips=answer_chips(data))                      # 출처 버튼 옆 칩 (없으면 빈 목록)
+
+
+def answer_chips(data):
+    """서버 답의 answered_by · phrased_by -> 출처 버튼 옆 칩 목록 [{"text": 칩 글자, "tip": 설명}, ...].
+
+    순서는 answered_by(내용) -> phrased_by(표현).
+    - answered_by 가 없거나 표(ANSWER_CHIPS)에 없는 값이면 빈 목록 -> 화면에 칩을 아예 그리지 않는다.
+      예전 서버(칸이 없음)나 새로 생긴 값에 틀린 칩을 붙이는 것보다, 아무것도 안 보이는 편이 낫다.
+    - phrased_by 가 없거나 모르는 값이면 그 칩만 빠진다 (내용 칩 1개).
+    """
+    data = data if isinstance(data, dict) else {}
+    chips = []
+    for key in ("answered_by", "phrased_by"):            # 이 순서대로 칩을 만든다
+        pair = ANSWER_CHIPS[key].get(data.get(key))      # 표에 없는 값이면 None
+        if pair is None:
+            if key == "answered_by":                     # 내용 칩을 모르면 칩을 하나도 그리지 않는다
+                return []
+            continue                                     # 표현 칩만 모르면 그것만 건너뛴다
+        text, tip = pair                                 # (칩 글자, 설명) 두 개로 풀기
+        chips.append({"text": text, "tip": tip})
+    return chips
+
+
+def split_message(message, items):
+    """서버 답 문장을 (제목, 항목 목록)으로 나눈다. 못 나누면 (message 그대로, []).
+
+    서버(core/pipeline.py _message)는 답 목록 answer 를 ", " 로 이어 붙여 문장을 만든다.
+      "7.0 버전 사유의 바뀐 부분: 고유 특성 1, 명의 자리 4"   (answer = ["고유 특성 1", "명의 자리 4"])
+    그래서 문장 끝이 ", ".join(items) 와 똑같은지 맞춰 보고, 같으면 그 부분을 떼어 낸다.
+      -> ("7.0 버전 사유의 바뀐 부분", ["고유 특성 1", "명의 자리 4"])
+
+    왜 ":" 로 쪼개지 않나:
+      "고유 특성 1: 공격력 증가" 처럼 항목 안에 ":" 나 "," 가 들어 있으면 쪼개는 자리를 틀린다.
+      서버가 실제로 보낸 항목 목록으로 끝을 맞춰 보면, 항목 안의 글자와 상관없이 정확히 떨어진다.
+    끝이 맞아도 남은 앞부분이 아래 셋 중 하나일 때만 나눈다.
+      - 비어 있음            "진, 알베도"                                   -> 제목 ""
+      - ":" 로 끝남          "조건에 맞는 캐릭터 2명: 진, 알베도"            -> 제목 "조건에 맞는 캐릭터 2명"
+      - 줄바꿈(\\n)으로 끝남  "몬드 출신 캐릭터는 2명이에요.\\n진, 알베도"     -> 제목 "몬드 출신 캐릭터는 2명이에요."
+        (core/phrasing.py template_message 의 조건 검색 문구 틀: 문장 한 줄 + 다음 줄에 이름 목록, PR #90)
+      "원소는 바람" + ["바람"] 같은 보통 문장이 우연히 끝이 같아도 잘못 나누지 않게 하려는 안전장치다.
+    """
+    message = message or ""
+    items = [str(x) for x in (items or [])]          # None 이 와도 빈 목록, 글자가 아닌 값은 글자로
+    joined = ", ".join(items)
+    if not joined or not message.endswith(joined):   # endswith: 문장이 이 글자로 끝나는지
+        return message, []
+    head = message[: len(message) - len(joined)]     # 끝의 항목 부분을 떼고 남은 앞부분
+    tail = head.rstrip(" \t")                        # 끝의 띄어쓰기만 지운다 (줄바꿈은 남겨서 아래에서 확인)
+    if tail and not tail.endswith((":", "\n")):      # 앞부분이 "제목:" 이나 "문장\n" 모양이 아니면 나누지 않는다
+        return message, []
+    # strip: 앞뒤 공백·줄바꿈 제거, removesuffix: 끝의 ":" 하나만 지운다
+    return head.strip().removesuffix(":").rstrip(), items
 
 
 def previous_question(messages):

@@ -139,21 +139,117 @@ class AnswerFromResultTest(unittest.TestCase):
                          [("빌드", cl.client.NO_DOC_ID), ("new_kind", cl.client.NO_DOC_ID)])
 
     def test_ok_carries_route_items_search_question(self):
-        # 서버 칸 route · answer(-> items) · search_question 을 답 카드에 그대로 싣는다
+        # 서버 칸 route · search_question 은 그대로, items 는 split_message 로 나눈 항목
+        # OK_DATA 문장("…원소는 바람이에요.")은 끝이 "바람"이 아니라서 나누지 않는다 -> 제목 "", 항목 []
         data = {**OK_DATA, "search_question": "카에데하라 카즈하 원소 알려줘"}
         m = cl.answer_from_result(2, "q", ok(data))
-        self.assertEqual((m["route"], m["items"], m["search_question"]),
-                         ("lookup", ["바람"], "카에데하라 카즈하 원소 알려줘"))
+        self.assertEqual((m["route"], m["title"], m["items"], m["search_question"]),
+                         ("lookup", "", [], "카에데하라 카즈하 원소 알려줘"))
+
+    def test_ok_splits_title_and_items(self):
+        # 서버 모양 "제목: 항목1, 항목2" -> 답 카드에 제목과 항목 목록을 싣는다 (message 는 그대로 둔다)
+        msg = "7.0 버전 사유의 바뀐 부분: 고유 특성 1, 명의 자리 4"
+        data = {**OK_DATA, "route": "patch", "answer": ["고유 특성 1", "명의 자리 4"], "message": msg}
+        m = cl.answer_from_result(2, "q", ok(data))
+        self.assertEqual((m["message"], m["title"], m["items"]),
+                         (msg, "7.0 버전 사유의 바뀐 부분", ["고유 특성 1", "명의 자리 4"]))
 
     def test_missing_fields_are_safe(self):
-        # 예전 서버처럼 search_question 이 없고 answer 가 null 이어도 오류 없이 None / 빈 목록
+        # 예전 서버처럼 search_question 이 없고 answer 가 null 이어도 오류 없이 None / 빈 글자 / 빈 목록
         data = {k: v for k, v in OK_DATA.items() if k != "route"}
         m = cl.answer_from_result(2, "q", ok({**data, "answer": None}))
-        self.assertEqual((m["route"], m["items"], m["search_question"]), (None, [], None))
+        self.assertEqual((m["route"], m["title"], m["items"], m["search_question"]), (None, "", [], None))
 
     def test_html_in_answer_stays_plain(self):
         m = cl.answer_from_result(2, "q", ok({**OK_DATA, "message": "<img src=x onerror=alert(1)>"}))
         self.assertFalse(m["rich"])      # 화면(chat.js)에서 escape해서 글자로 보여 준다
+
+
+class AnswerChipsTest(unittest.TestCase):
+    """서버 칸 answered_by · phrased_by -> 출처 버튼 옆 칩 [{text, tip}] (내용 -> 표현 순서)."""
+
+    def test_data_and_template(self):
+        chips = cl.answer_chips({"answered_by": "data", "phrased_by": "template"})
+        self.assertEqual(chips, [
+            {"text": "내용 · 자료", "tip": "답의 값은 자료에 있는 것을 그대로 씁니다"},
+            {"text": "표현 · 기본 문장", "tip": "문장은 정해진 문구 틀로 만들었어요"},
+        ])
+
+    def test_model_and_model(self):
+        chips = cl.answer_chips({"answered_by": "model", "phrased_by": "model"})
+        self.assertEqual([c["text"] for c in chips], ["내용 · 모델", "표현 · 모델"])
+        self.assertEqual(chips[0]["tip"], cl.ANSWER_CHIPS["answered_by"]["model"][1])
+        self.assertEqual(chips[1]["tip"], "문장은 모델이 다듬었어요")
+
+    def test_no_answered_by_is_empty(self):
+        # 내용 칩을 모르면 표현 칩이 있어도 하나도 그리지 않는다 (예전 서버 포함)
+        self.assertEqual(cl.answer_chips({"phrased_by": "template"}), [])
+        self.assertEqual(cl.answer_chips({}), [])
+        self.assertEqual(cl.answer_chips(None), [])
+
+    def test_unknown_value_is_empty(self):
+        self.assertEqual(cl.answer_chips({"answered_by": "human", "phrased_by": "template"}), [])
+
+    def test_only_answered_by_gives_one_chip(self):
+        self.assertEqual([c["text"] for c in cl.answer_chips({"answered_by": "data"})], ["내용 · 자료"])
+        # 표현 값을 모르는 경우도 그 칩만 빠진다
+        self.assertEqual(len(cl.answer_chips({"answered_by": "data", "phrased_by": "???"})), 1)
+
+    def test_answer_card_carries_chips(self):
+        # answer_from_result 가 답 카드에 chips 를 싣는다. 칸이 없는 예전 서버 답이면 빈 목록
+        m = cl.answer_from_result(2, "q", ok({**OK_DATA, "answered_by": "data", "phrased_by": "model"}))
+        self.assertEqual([c["text"] for c in m["chips"]], ["내용 · 자료", "표현 · 모델"])
+        self.assertEqual(cl.answer_from_result(2, "q", ok(OK_DATA))["chips"], [])
+
+
+class SplitMessageTest(unittest.TestCase):
+    """답 문장 -> (제목, 항목 목록). 문장 끝을 ", ".join(items) 와 맞춰 보는 방식 (core/pipeline.py _message 모양)."""
+
+    def test_one_item(self):
+        self.assertEqual(cl.split_message("카즈하의 원소: 바람", ["바람"]), ("카즈하의 원소", ["바람"]))
+
+    def test_filter_names(self):
+        self.assertEqual(cl.split_message("조건에 맞는 캐릭터 2명: 진, 알베도", ["진", "알베도"]),
+                         ("조건에 맞는 캐릭터 2명", ["진", "알베도"]))
+
+    def test_end_not_matching(self):
+        # 문장 끝이 항목과 다르면 나누지 않는다 (문장 답, 빌드 답 끝에 붙은 재확인 문구 등)
+        msg = "카즈하 추천: 청록색 그림자 / 패치 후 다시 확인"
+        self.assertEqual(cl.split_message(msg, ["청록색 그림자"]), (msg, []))
+
+    def test_empty_items(self):
+        self.assertEqual(cl.split_message("근거는 찾았지만 질문에 맞는 답이 없어요.", []),
+                         ("근거는 찾았지만 질문에 맞는 답이 없어요.", []))
+        self.assertEqual(cl.split_message("문장", None), ("문장", []))
+
+    def test_comma_inside_item(self):
+        # 항목 안에 쉼표·콜론이 있어도 서버 항목 목록으로 끝을 맞추니 2개로 정확히 떨어진다 (쉼표로 쪼개면 4개가 됨)
+        items = ["고유 특성 1: 공격력, 치명타 증가", "명의 자리 4: 원소 충전, 회복"]
+        msg = "7.0 버전 사유의 바뀐 부분: " + ", ".join(items)
+        self.assertEqual(cl.split_message(msg, items), ("7.0 버전 사유의 바뀐 부분", items))
+
+    def test_only_items_has_empty_title(self):
+        # 서버가 제목 없이 항목만 보낸 경우 (pipeline 의 마지막 return joined)
+        self.assertEqual(cl.split_message("진, 알베도", ["진", "알베도"]), ("", ["진", "알베도"]))
+
+    def test_filter_template_with_newline(self):
+        # PR #90 조건 검색 문구 틀 (core/phrasing.py): 문장 한 줄 + 다음 줄에 이름 목록 -> 그 문장이 제목
+        msg = "몬드 출신 바람 원소 캐릭터는 2명이에요.\n진, 알베도"
+        self.assertEqual(cl.split_message(msg, ["진", "알베도"]),
+                         ("몬드 출신 바람 원소 캐릭터는 2명이에요.", ["진", "알베도"]))
+
+    def test_filter_template_from_core(self):
+        # core 문구 틀이 실제로 만든 문장으로 확인 -> core 쪽 모양이 바뀌면 이 테스트가 알려 준다 (core 는 읽기만)
+        from types import SimpleNamespace
+        from core.phrasing import template_message
+        rr = SimpleNamespace(route="filter", conditions={"region": "몬드", "element": "바람"})
+        names = ["진", "알베도", "벤티"]
+        msg = template_message(rr, names, [])
+        self.assertEqual(cl.split_message(msg, names), (msg.split("\n")[0], names))
+
+    def test_sentence_ending_by_chance_is_not_split(self):
+        # 앞부분이 "제목:" 모양이 아니면 끝이 우연히 같아도 나누지 않는다
+        self.assertEqual(cl.split_message("카즈하의 원소는 바람", ["바람"]), ("카즈하의 원소는 바람", []))
 
 
 def qa_card(mid, question, search_question=None, status="ok", kind="qa"):
