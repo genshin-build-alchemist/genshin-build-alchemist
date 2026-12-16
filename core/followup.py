@@ -13,6 +13,8 @@ import re
 from core.router import OUT_OF_DATA_RE
 
 FILTER_NOUN_RE = re.compile(r"캐릭|누구|누가|알려|목록|있어")
+# 앞 질문과의 관계를 묻는 말: 혼자 완결된 질문이 아니다 (12/16 준규님: '같은 입구에서 수요일에 열리는 비경은?'을 새 질문으로 판단)
+RELATION_RE = re.compile(r"같은|다음 ?단계|이전 ?단계|그 ?다음|반대|비슷한")
 from dataclasses import dataclass
 
 # 앞 질문을 가리키는 말. 지우고 그 자리에 앞 질문의 주어를 넣는다
@@ -73,6 +75,8 @@ def is_standalone(router, question, previous):
       doc    : 혼자 찾아도 근거가 충분하면(근거 부족 판정 통과) 새 질문, '고유 특성 1은?'처럼 근거가 약하면 후속
       info   : 이름이 든 질문이라 새 질문"""
     from core.doc_search import judge_evidence, search_docs
+    if RELATION_RE.search(question):
+        return False
     alone = router.route(question)
     compact = re.sub(r"\s", "", question)
     if alone.route == "info":

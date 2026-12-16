@@ -698,6 +698,11 @@ class LLMAnswerer:
             self.last_dropped = []
             if answer and self.method in GROUNDED_TEXT_METHODS:      # 근거 대조 (rag_v6)
                 answer, self.last_dropped = grounded_sentences(answer, prompt_evidence)
+            if answer and rr.route == "doc" and prompt_evidence:
+                # 답에 문서 이름이 없으면 맨 앞에 붙인다 (12/16 준규님: enemy-12, mat-11에서 무엇인지 이름이 빠짐. 이름은 데이터)
+                title = prompt_evidence[0]["title"]
+                if not any(re.sub(r"\s", "", title) in re.sub(r"\s", "", a) for a in answer):
+                    answer = [title] + answer
             if answer:                  # 모델 문장이 남았으면 모델 답, 아래 대체 답(근거 줄)이면 데이터 답
                 self.last_answered_by = "model"
             if not answer and rr.route == "patch":     # 근거가 있는데 []: 근거 줄을 그대로 보여 준다

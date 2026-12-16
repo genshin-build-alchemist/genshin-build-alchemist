@@ -83,6 +83,12 @@ class DocRouteTest(unittest.TestCase):
         self.assertEqual(ROUTER.route("카즈하 좋아하는 거").route, "unknown")      # 데이터 밖은 그대로
         self.assertEqual(ROUTER.route("카즈하 무기 뭐야?").route, "lookup")         # 무기 종류 조회는 그대로
 
+    def test_doc_answer_gets_title(self):
+        # 12/16 준규님: 모델 답에 무엇인지 이름이 빠진 경우 (enemy-12, mat-11) -> 1등 문서 이름을 맨 앞에
+        llm = LLMAnswerer(lambda prompt, **kw: '["화염 슬라임을 던지는 츄츄족이다"]', method="rag_v6")
+        r = Chatbot(KB, llm).ask("화염 슬라임을 던지는 츄츄족 뭐야?")
+        self.assertEqual(r["answer"][0], r["evidence"][0]["title"])
+
     def test_model_sees_only_top_doc(self):
         # 12/16 준규님 BDE 비교: 문서 3개를 주면 섞어서 답함 -> 모델에는 1등 문서만, 화면 출처에는 전부
         prompts = []
