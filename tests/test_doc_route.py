@@ -76,6 +76,22 @@ class DocRouteTest(unittest.TestCase):
         self.assertTrue(r["message"].startswith("나히다 원소 폭발"))
         self.assertEqual(BOT.ask("카즈하 원소 폭발 알려줘")["evidence"][0]["doc_id"], "talent:kaedeharakazuha:combat3")
 
+    def test_build_hint_routes_to_build(self):
+        # 12/16 승우님 화면 테스트: '카즈하 뭐 좋아'가 조회로 가서 '답이 없어요'
+        for q in ("카즈하 뭐 좋아", "카즈하 무기 뭐가 좋아?", "카즈하 어떤 성유물이 좋아?"):
+            self.assertEqual(ROUTER.route(q).route, "build", q)
+        self.assertEqual(ROUTER.route("카즈하 좋아하는 거").route, "unknown")      # 데이터 밖은 그대로
+        self.assertEqual(ROUTER.route("카즈하 무기 뭐야?").route, "lookup")         # 무기 종류 조회는 그대로
+
+    def test_model_sees_only_top_doc(self):
+        # 12/16 준규님 BDE 비교: 문서 3개를 주면 섞어서 답함 -> 모델에는 1등 문서만, 화면 출처에는 전부
+        prompts = []
+        r = Chatbot(KB, LLMAnswerer(lambda prompt, **kw: prompts.append(prompt) or "[]")).ask("적에게 스칸다 씨앗을 새기는 스킬이 뭐야?")
+        self.assertGreater(len(r["evidence"]), 1)
+        question_part = prompts[0].rsplit("[근거]", 1)[-1] if "[근거]" in prompts[0] else prompts[0][-1500:]
+        self.assertIn(r["evidence"][0]["title"], question_part)
+        self.assertNotIn(r["evidence"][1]["title"], question_part)
+
     def test_model_empty_answer_falls_back(self):
         llm = LLMAnswerer(lambda prompt, **kw: "[]")
         r = Chatbot(KB, llm).ask("나히다 원소 폭발 알려줘")
@@ -107,7 +123,10 @@ class DevFeedbackTest(unittest.TestCase):
         Chatbot(KB, LLMAnswerer(gen)).ask("나히다 원소 폭발 알려줘")
         Chatbot(KB, LLMAnswerer(gen)).ask("5.6에서 엠버 뭐 바뀌었어?")
         self.assertIn("피슬 원소 폭발 알려줘", prompts[0])
-        self.assertNotIn("피슬 원소 폭발 알려줘", prompts[1])          # 패치·아이템은 기본 서비스 예시 그대로
+        self.assertIn("가장 잘 맞는 문서 하나를 골라", prompts[0])      # doc 전용 규칙 (12/15)
+        self.assertNotIn("'→' 앞(전)", prompts[0])                       # 패치용 규칙은 빠진다
+        self.assertNotIn("피슬 원소 폭발 알려줘", prompts[1])          # 패치·아이템은 기본 서비스 규칙·예시 그대로
+        self.assertIn("'→' 앞(전)", prompts[1])
 
 
 if __name__ == "__main__":

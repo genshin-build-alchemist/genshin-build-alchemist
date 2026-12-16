@@ -48,6 +48,20 @@ class FollowupTest(unittest.TestCase):
         self.assertEqual(ROUTER.route("라이덴 좋아하는 음식은?").route, "unknown")
         self.assertEqual(rw("오늘 날씨 어때?", "좋아하는 음식은?"), ("좋아하는 음식은?", "original"))
 
+    def test_standalone_question_is_not_filled(self):
+        # 12/16 수현님: 주어 없는 새 질문에 앞 질문 주어가 붙었다
+        self.assertEqual(rw("7.0에서 사유 뭐 바뀌었어?", "나타 출신 4성 캐릭터"), ("나타 출신 4성 캐릭터", "original"))
+        self.assertEqual(rw("나히다 원소 뭐야?", "적에게 스칸다 씨앗을 새기는 스킬이 뭐야?")[1], "original")
+        self.assertEqual(rw("라이덴 원소 뭐야?", "치명타 확률을 올려 주는 5성 활 뭐야?")[1], "original")
+        # 혼자 경로가 잡혀도 후속인 질문은 그대로 채운다
+        self.assertEqual(rw("나히다 원소 뭐야?", "무기는?"), ("나히다 무기는?", "fill"))
+        self.assertEqual(rw("카치나 명의 자리 알려줘", "고유 특성 1은?"), ("카치나 고유 특성 1은?", "fill"))
+        self.assertEqual(rw("불 원소 캐릭터 누구 있어?", "5성만")[1], "concat")
+
+    def test_subject_from_search(self):
+        # 앞 질문에 이름이 없으면 그 질문으로 찾은 스킬 문서의 캐릭터를 주어로
+        self.assertEqual(rw("적에게 스칸다 씨앗을 새기는 스킬이 뭐야?", "원소 폭발은?"), ("나히다 원소 폭발은?", "fill"))
+
     def test_fallback_concat(self):
         q, method = rw("오늘 날씨 어때?", "내일은?")
         self.assertEqual((q, method), ("오늘 날씨 어때? 내일은?", "concat"))

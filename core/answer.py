@@ -137,6 +137,22 @@ TEXT_RULES = ("규칙:\n"
               "- 근거가 한 줄 요약 목록이면 신규 캐릭터, 신규 무기, 수정된 것처럼 종류별로 묶어 쓰세요.\n"
               "- 근거에 질문의 답이 없으면 빈 배열 []을 출력하세요.\n"
               "- 문장 안에 큰따옴표(\")는 쓰지 마세요.")
+# 문서 검색(doc) 경로 규칙 (12/15 준규님 DEV: TEXT_RULES는 패치용 규칙('→' 비교, 바뀐 부분 이름, 종류별 묶기)이라
+# 스킬·명의 자리·설명 질문에서 3B 모델이 []로 빠지는 경우가 많았다 -> doc 경로만 규칙을 따로 쓴다. 패치·아이템은 그대로)
+DOC_TEXT_RULES = ("규칙:\n"
+                  "- 아래 근거만 보고 질문에 답하세요. 근거에 없는 내용은 쓰지 마세요.\n"
+                  "- 답은 JSON 배열로 출력하고, 각 항목은 짧은 한국어 문장 하나로 쓰세요. 항목은 최대 5개입니다.\n"
+                  "- 근거는 검색으로 찾은 문서 여러 개입니다. 질문의 설명에 가장 잘 맞는 문서 하나를 골라 그 문서로만 답하세요.\n"
+                  "- 첫 항목에는 고른 문서의 이름(캐릭터와 스킬 이름, 명의 자리 단계, 적·재료·비경 이름)을 쓰세요.\n"
+                  "- 이름, 숫자, 퍼센트는 근거에 적힌 그대로 쓰세요.\n"
+                  "- 질문의 설명과 낱말이 조금 달라도 뜻이 맞는 문서가 있으면 그 문서로 답하세요. "
+                  "근거가 질문과 전혀 관계없을 때만 빈 배열 []을 출력하세요.\n"
+                  "- 문장 안에 큰따옴표(\")는 쓰지 마세요.")
+# doc 경로에서 모델에 넘길 근거 문서 수 (12/16 준규님 BDE 비교: 문서 3개를 주면 3B 모델이 '하나만 골라라' 규칙을 잘 안 지키고
+# 여러 문서를 섞거나(talent-13, mat-10, domain-02) 정답이 없어도 억지로 답했다(const-11).
+# 문서 검색 1등이 정답인 경우가 대부분이라(DEV 설명 질문 Hit@1 26/28) 1등만 넘긴다. 화면 출처에는 근거 전부를 보여 준다.
+# 비교 실험: core.answer.DOC_PROMPT_K = 3 이면 12/16 E 조건과 같다)
+DOC_PROMPT_K = 1
 TEXT_EXAMPLES_PATH = Path(__file__).with_name("text_examples.json")
 QUOTED_ITEM = re.compile(r'"((?:[^"\\]|\\.)*)"|"([^"]+)$')   # "문장" 또는 끝에서 잘린 "문장…
 BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)](?!\d))\s*")       # "- ", "1. ", "2) " (7.1은 건드리지 않음)
@@ -349,9 +365,9 @@ def load_doc_examples():
 
 def build_text_prompt(question, evidence, route=None):
     """문장 답 프롬프트: 규칙 + 예시 + 근거 + 질문.
-    route='doc'이면 스킬·명의 자리·설명 질문 예시(doc_examples.json)를 쓴다 (12/14 준규님 DEV: doc 경로에서 모델이 []를 자주 냄).
-    패치·아이템은 기본 서비스와 같은 예시 (text_examples.json)."""
-    blocks = [TEXT_RULES]
+    route='doc'이면 doc 전용 규칙(DOC_TEXT_RULES)과 예시(doc_examples.json)를 쓴다 (12/14·12/15 준규님 DEV: doc 경로에서 모델이 []를 자주 냄).
+    패치·아이템은 기본 서비스와 같은 규칙·예시 (TEXT_RULES, text_examples.json)."""
+    blocks = [DOC_TEXT_RULES if route == "doc" else TEXT_RULES]
     for ex in (load_doc_examples() if route == "doc" else load_text_examples()):
         answer = json.dumps(ex["answer"], ensure_ascii=False)
         blocks.append(f"[예시 근거]\n{context_text(ex['evidence'])}\n예시 질문: {ex['question']}\n예시 답: {answer}")
@@ -674,12 +690,14 @@ class LLMAnswerer:
             if fixed:                   # 신규 목록은 모델 없이 (빠르고 항상 근거 그대로)
                 self.last_raw = ""
                 return fixed
-            self.last_raw = self._generate(build_text_prompt(question, evidence, rr.route),
+            # doc 경로는 1등 문서만 모델에 넘긴다 (화면 출처에는 근거 전부). 근거 대조도 같은 문서로
+            prompt_evidence = evidence[:DOC_PROMPT_K] if rr.route == "doc" else evidence
+            self.last_raw = self._generate(build_text_prompt(question, prompt_evidence, rr.route),
                                            max_new_tokens=TEXT_MAX_NEW_TOKENS, stop_strings=None)
             answer = parse_text_answer(self.last_raw)
             self.last_dropped = []
             if answer and self.method in GROUNDED_TEXT_METHODS:      # 근거 대조 (rag_v6)
-                answer, self.last_dropped = grounded_sentences(answer, evidence)
+                answer, self.last_dropped = grounded_sentences(answer, prompt_evidence)
             if answer:                  # 모델 문장이 남았으면 모델 답, 아래 대체 답(근거 줄)이면 데이터 답
                 self.last_answered_by = "model"
             if not answer and rr.route == "patch":     # 근거가 있는데 []: 근거 줄을 그대로 보여 준다

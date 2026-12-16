@@ -29,6 +29,9 @@ ROUTES = ("patch", "info", "doc", "build", "lookup", "item", "filter", "unknown"
 
 PATCH_WORDS = ("패치", "바뀐", "바뀌", "변경", "신규", "새로 나온", "새로 추가", "추가된", "상향", "하향", "너프", "버프")
 BUILD_WORDS = ("추천", "빌드", "성유물", "세팅", "육성", "주옵", "부옵", "주스탯", "부스탯")
+# '뭐가 좋아'처럼 추천을 묻는 말 (12/16 승우님 화면 테스트: '카즈하 뭐 좋아'가 조회로 가서 '답이 없어요').
+# '좋아하는'(데이터 밖)은 OUT_OF_DATA_RE가 먼저 거른다
+BUILD_HINT_RE = re.compile(r"뭐(?:가|를)? ?좋|어떤 ?(?:게|거|걸|것이|무기|성유물)? ?좋|좋은 ?(?:거|게|걸|무기|성유물|조합)|쓰면 좋")
 
 # lookup 질문에서 무엇을 물었는지
 FIELD_WORDS = {
@@ -274,7 +277,7 @@ class Router:
             if TALENT_RE.search(text):                  # '나히다 원소 폭발 알려줘', '푸리나 고유 특성 2는?'
                 return RouteResult("doc", character=character, doc_kinds=("talent",), slot=self.find_slot(text),
                                    question=text)
-            if any(w in text for w in BUILD_WORDS):
+            if any(w in text for w in BUILD_WORDS) or BUILD_HINT_RE.search(text):
                 return RouteResult("build", character=character)
             field = self.find_field(text, character)
             if field is None and OUT_OF_DATA_RE.search(text):

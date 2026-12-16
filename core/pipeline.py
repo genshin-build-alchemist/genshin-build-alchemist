@@ -44,7 +44,9 @@ class Chatbot:
         answered_by = getattr(self.answerer, "last_answered_by", "data") if answer else "data"
         needs_recheck = any(e["kind"] == "recheck" for e in evidence)
         message = self._message(rr, answer, evidence, found)
-        phrased_by = "template"
+        # 화면 문장을 누가 썼는지. 패치·아이템·문서·빌드의 모델 답은 문장 자체가 모델 문장이다 (12/16 수현님 칩 확인 중 발견:
+        # 모델이 쓴 패치 요약에 '표현 · 기본 문장'이 붙었음). 조회·조건은 값을 문구 틀에 넣으므로 아래 다시 쓰기 전까지 template
+        phrased_by = "model" if answered_by == "model" and rr.route not in PHRASE_ROUTES else "template"
         # C. 조회·짧은 조건 답을 모델이 대화체로 다시 쓰기 (GBA_PHRASE=1일 때만, 확인을 통과해야 쓴다. core/phrasing.py)
         phrase = getattr(self.answerer, "phrase", None)
         if (phrase and getattr(self.answerer, "phrase_enabled", False) and found and answer

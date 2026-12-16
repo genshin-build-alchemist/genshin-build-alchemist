@@ -8,8 +8,10 @@
   GBA_ANSWERER       mock(기본, 규칙 기반 모의 답변기, GPU 필요 없음) / llm(실제 모델)
   GBA_MODEL          Qwen/Qwen2.5-3B-Instruct
   GBA_DEVICE         비우면 자동: cuda(코랩 T4) > mps(애플 실리콘 맥) > cpu(느림)
-  GBA_METHOD         rag_v5_data (core/answer.py build_prompt의 방식 이름. rag_v5·rag_v4도 가능: 프롬프트 같음)
-                     rag_v6 = 심화 2-3 (조회도 데이터 그대로 + 문장 답 근거 대조). 기본 서비스 재현은 rag_v5_data
+  GBA_METHOD         rag_v6 (기본, 심화: 조회도 데이터 그대로 + 문장 답 근거 대조 + doc 전용 규칙)
+                     rag_v5_data = 기본 프로젝트 서비스 재현 (조회 값을 모델이 고른다. 평가 비교용)
+                     12/16 승우님 화면 테스트: rag_v5_data에서 '카즈하 출신'에 모델이 지역 대신 이름을 골라
+                     '카에데하라 카즈하는 카에데하라 카즈하 출신이에요.'가 나옴 -> 서비스 기본을 rag_v6로
   GBA_POSTPROCESS    1(기본, 근거 이름으로 맞추기) / 0(끄기)
   GBA_PHRASE         0(기본, 조회·조건 답은 문구 틀) / 1(모델이 대화체로 다시 쓰고 확인을 통과하면 사용, core/phrasing.py)
   GBA_MAX_NEW_TOKENS 160
@@ -94,6 +96,6 @@ def answerer_from_env(env=None):
     model_id = env.get("GBA_MODEL") or DEFAULT_MODEL
     generate = load_generate(model_id, env.get("GBA_DEVICE") or None,
                              int(env.get("GBA_MAX_NEW_TOKENS") or MAX_NEW_TOKENS))
-    return LLMAnswerer(generate, name=model_id, method=env.get("GBA_METHOD") or "rag_v5_data",
+    return LLMAnswerer(generate, name=model_id, method=env.get("GBA_METHOD") or "rag_v6",
                        postprocess=(env.get("GBA_POSTPROCESS") or "1") != "0",
                        phrase=(env.get("GBA_PHRASE") or "0") == "1")

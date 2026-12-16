@@ -22,6 +22,15 @@ class AnsweredByTest(unittest.TestCase):
         r = ask("5.6에서 엠버 뭐 바뀌었어?", raw='["엠버 일반 공격 이름이 명사수로 바뀌었다"]')
         self.assertEqual((r["route"], r["answered_by"]), ("patch", "model"))
 
+    def test_phrased_by_follows_model_sentences(self):
+        # 모델이 쓴 패치 요약은 문장도 모델 (조회는 값만 모델이 골라도 문장은 문구 틀)
+        r = ask("5.6에서 엠버 뭐 바뀌었어?", raw='["엠버 일반 공격 이름이 명사수로 바뀌었다"]')
+        self.assertEqual((r["answered_by"], r["phrased_by"]), ("model", "model"))
+        r = ask("5.6에서 엠버 뭐 바뀌었어?", raw="[]")
+        self.assertEqual((r["answered_by"], r["phrased_by"]), ("data", "template"))
+        r = ask("나히다 원소 뭐야?", raw='["풀"]')
+        self.assertEqual((r["answered_by"], r["phrased_by"]), ("model", "template"))
+
     def test_model_empty_falls_back_to_data(self):
         r = ask("5.6에서 엠버 뭐 바뀌었어?", raw="[]")          # 모델이 [] -> 근거 줄 대체 답
         self.assertTrue(r["answer"])

@@ -11,6 +11,8 @@
 import re
 
 from core.router import OUT_OF_DATA_RE
+
+FILTER_NOUN_RE = re.compile(r"캐릭|누구|누가|알려|목록|있어")
 from dataclasses import dataclass
 
 # 앞 질문을 가리키는 말. 지우고 그 자리에 앞 질문의 주어를 넣는다
@@ -50,6 +52,42 @@ def _strip_pointers(text):
     return re.sub(r"\s+", " ", POINTER_RE.sub(" ", text)).strip()
 
 
+def subject_from_search(router, previous):
+    """앞 질문에 이름이 없으면, 앞 질문이 스킬·명의 자리 설명 질문일 때 찾은 1등 문서의 캐릭터를 주어로.
+    '적에게 스칸다 씨앗을 새기는 스킬이 뭐야?' -> 나히다 (그래야 다음 턴 '원소 폭발은?'이 나히다로 이어진다).
+    근거가 부족하면(근거 부족 판정에서 거절) None."""
+    from core.doc_search import judge_evidence, search_docs
+    rr = router.route(previous)
+    if rr.route != "doc" or rr.character or not set(rr.doc_kinds) & {"talent", "constellation"}:
+        return None
+    ok, _, docs = judge_evidence(previous, search_docs(previous, kinds=rr.doc_kinds, slot=rr.slot))
+    return (docs[0]["data"].get("name") or None) if ok else None
+
+
+def is_standalone(router, question, previous):
+    """주어도 지시어도 없지만 혼자서 완결된 새 질문인지 (그대로 두고 앞 질문을 붙이지 않는다).
+    12/16 수현님: '7.0에서 사유 뭐 바뀌었어?' 뒤의 '나타 출신 4성 캐릭터'가 '7.0 사유 나타 출신 4성 캐릭터'가 됨.
+    혼자 경로가 잡혀도 후속인 질문이 있어서 경로별로 본다:
+      filter : 조건만 덧붙인 짧은 말('5성만')은 후속, '캐릭터·누구' 같은 말이 있거나 조건이 2개 이상이면 새 질문
+      item   : '무기는?'처럼 짧으면 후속, 설명이 붙은 긴 질문('치명타 올려주는 활 뭐야?')이면 새 질문
+      doc    : 혼자 찾아도 근거가 충분하면(근거 부족 판정 통과) 새 질문, '고유 특성 1은?'처럼 근거가 약하면 후속
+      info   : 이름이 든 질문이라 새 질문"""
+    from core.doc_search import judge_evidence, search_docs
+    alone = router.route(question)
+    compact = re.sub(r"\s", "", question)
+    if alone.route == "info":
+        return True
+    if alone.route == "filter":
+        refine = re.search(r"만\s*[?？.!]*$", question) and router.route(previous).route == "filter"
+        return not refine and (bool(FILTER_NOUN_RE.search(question)) or len(alone.conditions) >= 2)
+    if alone.route == "item":
+        return len(compact) > 8
+    if alone.route == "doc" and not alone.character:
+        ok, _, _ = judge_evidence(question, search_docs(question, kinds=alone.doc_kinds, slot=alone.slot))
+        return ok
+    return False
+
+
 def rewrite_followup(router, previous, question):
     """앞 질문 + 지금 질문 -> Rewrite. 앞 질문이 없으면 그대로."""
     question = str(question).strip()
@@ -64,9 +102,14 @@ def rewrite_followup(router, previous, question):
     if OUT_OF_DATA_RE.search(question):
         concat = Rewrite(question, "original")
     prev_name, prev_span = find_subject(router, previous)
+    if not prev_span:
+        prev_name = prev_span = subject_from_search(router, previous)
     q_name, q_span = find_subject(router, question)
     prev_version = VERSION_RE.search(previous)
     rest = _strip_pointers(question)
+    if not q_name and not POINTER_RE.search(question) and not THING_POINTER_RE.search(question) \
+            and is_standalone(router, question, previous):
+        return Rewrite(question, "original")           # 혼자 완결된 새 질문: 앞 질문을 붙이지 않는다
     # '그 책·그 재료·그 소재'는 앞 주어(캐릭터)가 아니라 그 캐릭터의 재료를 가리킨다
     # '푸리나 특성 재료 알려줘' + '그 책 나오는 비경은 어디야?' -> '푸리나 특성 책 나오는 비경은 어디야?' (12/14 DEV domain-05)
     # 빌드 추천 뒤에 추천 항목만 바꾼 질문: '카즈하 성유물 추천해줘' + '그럼 무기는?' -> '카즈하 무기 추천해줘'
