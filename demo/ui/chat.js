@@ -83,12 +83,28 @@ function partyDetail(card, party, i) {
 //   ok -> 답 문장 + (파티 카드) + 안내 + 출처 버튼
 // m.rich 가 true(가짜 모드 고정 문구)일 때만 HTML 그대로, 서버 답은 항상 esc()로 글자 처리
 // 후속 질문(심화 2-2): 서버가 질문을 다시 써서 찾았으면 답 위에 한 줄로 알려 준다
-// 예) 🔎 "카치나 명의 자리 알려줘" 로 찾은 결과입니다.
+// 예) 🔎 "카치나 명의 자리 알려줘" 으로 찾은 결과입니다.
 // search_question 이 없거나 원래 질문과 같으면 아무것도 그리지 않는다. 서버에서 온 글자라 반드시 esc()
 function rewriteNote(m) {
   const sq = String(m.search_question ?? "").trim();
   if (!sq || sq === String(m.question ?? "").trim()) return "";
   return `<div class="note info rewrite">🔎 "${esc(sq)}" 으로 찾은 결과입니다.</div>`;
+}
+
+// 답 본문. 서버 답은 chat_logic.split_message 가 나눈 title(제목)·items(항목)를 쓴다
+// - 가짜 모드(m.rich)        : 고정 HTML 그대로 (예전 동작)
+// - 항목이 2개 이상          : 제목 한 줄(있을 때만) + 불릿 목록 (모든 경로 같은 모양)
+// - 항목이 0~1개             : message 한 덩어리 (예전 동작)
+// 서버에서 온 글자는 모두 esc()
+function answerHtml(m) {
+  if (m.rich) return m.message ? `<div class="ans">${m.message}</div>` : "";
+  const items = Array.isArray(m.items) ? m.items : [];
+  if (items.length >= 2) {
+    const title = m.title ? `<div class="ans-title">${esc(m.title)}</div>` : "";
+    const list = `<ul class="ans-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+    return `<div class="ans">${title}${list}</div>`;
+  }
+  return m.message ? `<div class="ans">${esc(m.message)}</div>` : "";
 }
 
 function answerBody(m) {
@@ -101,10 +117,18 @@ function answerBody(m) {
   if (orange) {
     return `${notes}<div class="actions"><button class="act primary" data-act="retry" data-uid="${esc(m.uid)}">다시 시도</button><button class="act" data-act="how">진열장 설정 방법 보기</button></div>`;
   }
-  const ans = m.message ? `<div class="ans">${m.rich ? m.message : esc(m.message)}</div>` : "";
+  const ans = answerHtml(m);
   const party = m.party ? partyHtml(m.party) : "";
   const extra = m.party ? `<button class="act" data-act="again">⚔️ 다른 UID로 추천받기</button><button class="act" data-act="qa-mode">💬 질문 모드로 돌아가기</button>` : "";
-  return rewriteNote(m) + ans + party + notes + srcFoot(m.sources || [], extra);
+  return rewriteNote(m) + ans + party + notes + srcFoot(m.sources || [], extra + chipsHtml(m.chips));
+}
+
+// 답 출처 칩 (chat_logic.answer_chips): 출처 버튼 뒤에 "내용 · 자료" "표현 · 기본 문장" 같은 작은 글자.
+// title = 마우스를 올리면 뜨는 설명. 글자와 설명 모두 서버에서 온 값이라 esc()
+// chips 가 없거나(가짜 모드·예전 서버) 빈 목록이면 아무것도 그리지 않는다
+function chipsHtml(chips) {
+  if (!Array.isArray(chips) || !chips.length) return "";
+  return chips.map((c) => `<span class="achip" title="${esc(c.tip)}">${esc(c.text)}</span>`).join("");
 }
 
 // 화면을 처음 한 번 준비한다: 자주 쓰는 요소를 찾아 두고, 버튼·입력창에 동작을 연결한다.
