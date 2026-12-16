@@ -42,6 +42,12 @@ class FollowupTest(unittest.TestCase):
     def test_standalone_question_kept(self):
         self.assertEqual(rw("카즈하 원소 뭐야?", "푸리나 무기 뭐 써?"), ("푸리나 무기 뭐 써?", "original"))
 
+    def test_out_of_data_is_not_concatenated(self):
+        # 12/16 수현님: 데이터 밖 질문을 앞 질문에 이어 붙이면 앞 질문의 낱말로 엉뚱한 문서를 찾았다
+        self.assertEqual(rw("라이덴 스킬은?", "좋아하는 음식은?"), ("라이덴 좋아하는 음식은?", "fill"))
+        self.assertEqual(ROUTER.route("라이덴 좋아하는 음식은?").route, "unknown")
+        self.assertEqual(rw("오늘 날씨 어때?", "좋아하는 음식은?"), ("좋아하는 음식은?", "original"))
+
     def test_fallback_concat(self):
         q, method = rw("오늘 날씨 어때?", "내일은?")
         self.assertEqual((q, method), ("오늘 날씨 어때? 내일은?", "concat"))

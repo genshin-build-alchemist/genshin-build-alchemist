@@ -27,6 +27,7 @@ class DocRouteTest(unittest.TestCase):
         self.assertEqual(top("나히다 원소 폭발 알려줘")[0], "talent:nahida:combat3")
         self.assertEqual(top("푸리나 고유 특성 2는?")[0], "talent:furina:passive2")
         self.assertEqual(top("코코미 원소 스킬 알려줘")[0], "talent:sangonomiyakokomi:combat2")     # 별명
+        self.assertEqual(top("라이덴 스킬은?")[0], "talent:raidenshogun:combat2")       # 그냥 '스킬' = 원소 스킬 (12/16)
 
     def test_constellation_with_character(self):
         rr = ROUTER.route("라이덴 쇼군 명의 자리 알려줘")

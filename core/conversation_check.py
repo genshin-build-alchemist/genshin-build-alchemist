@@ -28,6 +28,8 @@ def check_turn(turn, r, rr_field):
     if turn.get("field") and rr_field != turn["field"]:
         why.append(f"항목 {rr_field}")
     ids = [e.get("doc_id") for e in r["evidence"]]
+    if turn.get("no_evidence") and ids:                 # 데이터 밖 질문: 근거가 없어야 한다
+        why.append("근거가 나옴")
     if turn.get("gold") and not set(turn["gold"]) & set(ids):
         why.append("근거 없음" if not ids else "근거 다름")
     missing = [w for w in turn.get("contains", []) if w not in r["search_question"]]

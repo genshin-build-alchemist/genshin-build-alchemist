@@ -9,6 +9,8 @@
 주어(이름)를 찾는 데는 라우터의 이름 정규식(캐릭터·무기·성유물·비경·적·재료)을 그대로 쓴다.
 """
 import re
+
+from core.router import OUT_OF_DATA_RE
 from dataclasses import dataclass
 
 # 앞 질문을 가리키는 말. 지우고 그 자리에 앞 질문의 주어를 넣는다
@@ -56,6 +58,11 @@ def rewrite_followup(router, previous, question):
         return Rewrite(question, "original")
 
     concat = Rewrite(f"{previous} {question}", "concat")
+    # 데이터 밖 질문('좋아하는 음식은?')은 unknown이 정답이라 앞 질문을 이어 붙이지 않는다.
+    # 이어 붙이면 앞 질문의 낱말이 살아나 엉뚱한 답이 나온다 (12/16 수현님:
+    # '라이덴 무기는?' -> '그럼 스킬은?' -> '좋아하는 음식은?'이 '라이덴 스킬은? 좋아하는 음식은?'으로 스킬 문서를 찾음)
+    if OUT_OF_DATA_RE.search(question):
+        concat = Rewrite(question, "original")
     prev_name, prev_span = find_subject(router, previous)
     q_name, q_span = find_subject(router, question)
     prev_version = VERSION_RE.search(previous)
@@ -93,5 +100,6 @@ def rewrite_followup(router, previous, question):
         return concat
 
     if router.route(candidate).route == "unknown":
-        return concat
+        # 데이터 밖 질문은 주어를 채운 질문 그대로 ('라이덴 좋아하는 음식은?' -> 데이터에 없다는 안내에 캐릭터가 들어감)
+        return Rewrite(candidate, method) if OUT_OF_DATA_RE.search(question) else concat
     return Rewrite(candidate, method)
