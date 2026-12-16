@@ -4,7 +4,7 @@
 질문은 기본 평가셋 info_v2의 DEV 60문항(evidence_info_v2.json의 dev_ids)이다. 평가 121문항은 쓰지 않는다.
 
 코랩 (GPU, 시연 서버와 같은 모델)
-  import os; os.environ.update(GBA_ANSWERER="hf", GBA_METHOD="rag_v6")
+  import os; os.environ.update(GBA_ANSWERER="llm", GBA_METHOD="rag_v6")
   !python3 -m core.phrase_check --out /content/drive/MyDrive/.../results/phrase_check-<코드버전>.json
 모델 없이 흐름만 확인 (가짜 모델: 문구 틀을 그대로 돌려줌)
   python3 -m core.phrase_check --fake
@@ -52,7 +52,7 @@ def main(argv=None):
         from core.llm import answerer_from_env
         llm = answerer_from_env()
         if not hasattr(llm, "phrase"):
-            raise SystemExit("GBA_ANSWERER=hf 로 실제 모델을 써야 합니다 (모의 답변기는 다시 쓰기를 하지 않음)")
+            raise SystemExit("GBA_ANSWERER=llm 으로 실제 모델을 써야 합니다 (모의 답변기는 다시 쓰기를 하지 않음)")
     kb = load_kb()
     rows = []
     for q in dev_questions():
