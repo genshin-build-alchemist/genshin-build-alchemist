@@ -82,6 +82,15 @@ function partyDetail(card, party, i) {
 //   pending(대기) -> "답을 찾고 있어요…" / error -> 빨간 안내만 / orange(UID 확인 필요) -> 안내 + 버튼
 //   ok -> 답 문장 + (파티 카드) + 안내 + 출처 버튼
 // m.rich 가 true(가짜 모드 고정 문구)일 때만 HTML 그대로, 서버 답은 항상 esc()로 글자 처리
+// 후속 질문(심화 2-2): 서버가 질문을 다시 써서 찾았으면 답 위에 한 줄로 알려 준다
+// 예) 🔎 "카치나 명의 자리 알려줘" 로 찾은 결과입니다.
+// search_question 이 없거나 원래 질문과 같으면 아무것도 그리지 않는다. 서버에서 온 글자라 반드시 esc()
+function rewriteNote(m) {
+  const sq = String(m.search_question ?? "").trim();
+  if (!sq || sq === String(m.question ?? "").trim()) return "";
+  return `<div class="note info rewrite">🔎 "${esc(sq)}" 으로 찾은 결과입니다.</div>`;
+}
+
 function answerBody(m) {
   const notes = (m.notes || []).map((n) => `<div class="note ${esc(n.level)}">${esc(n.text)}</div>`).join("");
   if (m.status === "pending") {
@@ -95,7 +104,7 @@ function answerBody(m) {
   const ans = m.message ? `<div class="ans">${m.rich ? m.message : esc(m.message)}</div>` : "";
   const party = m.party ? partyHtml(m.party) : "";
   const extra = m.party ? `<button class="act" data-act="again">⚔️ 다른 UID로 추천받기</button><button class="act" data-act="qa-mode">💬 질문 모드로 돌아가기</button>` : "";
-  return ans + party + notes + srcFoot(m.sources || [], extra);
+  return rewriteNote(m) + ans + party + notes + srcFoot(m.sources || [], extra);
 }
 
 // 화면을 처음 한 번 준비한다: 자주 쓰는 요소를 찾아 두고, 버튼·입력창에 동작을 연결한다.

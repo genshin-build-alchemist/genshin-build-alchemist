@@ -5,7 +5,8 @@ streamlit을 import하지 않는다 -> unittest로 검사한다 (tests/test_demo
 메시지 dict (컴포넌트 data.messages의 한 칸, 화면 그리기: demo/ui/chat.js)
 - user      : {id, role:"user", kind:"qa"|"build", text, uid?, time, date}
 - assistant : {id, role:"assistant", kind, status:"pending"|"ok"|"error", question, message, rich,
-               notes:[{level:"warn"|"info"|"err"|"orange", text}], sources:[{k,t,id,x}], seconds, party?, uid?, steps?}
+               notes:[{level:"warn"|"info"|"err"|"orange", text}], sources:[{k,t,id,x}], seconds, party?, uid?, steps?,
+               route?, items?, search_question?}   <- 마지막 3칸은 서버 답 카드에만 (answer_from_result)
 - guide     : {id, role:"guide", kind:"help"|"build_guide"|"build_ready", date, uid?}
   guide는 사용법·안내라서 나중에 DB 대화 기록에 저장하지 않는다 (saveable 참고)
 """
@@ -43,6 +44,9 @@ KIND_LABELS = {"character": "캐릭터", "weapon": "무기", "artifact": "성유
                "build_card": "빌드", "recheck": "재확인"}
 
 UID_RE = re.compile(r"^\d{9,10}$")    # 정규식: 처음(^)부터 끝($)까지 숫자(\d)만 9~10개
+
+# 후속 질문(심화 2-2): 다음 질문과 함께 보내는 previous 의 최대 길이 (api/main.py AskRequest.previous max_length)
+PREVIOUS_MAX = 300
 
 
 # ----- 시간 (한국 시간) -----
@@ -147,9 +151,37 @@ def answer_from_result(mid, question, result):
         notes.append(note("warn", NOT_FOUND))
     if data.get("needs_recheck"):
         notes.append(note("info", RECHECK))
+    # route · items · search_question 은 화면 표시와 다음 질문의 previous 고르기에 쓴다 (서버 칸을 그대로 실어 나름)
     return assistant_message(mid, question, message=data.get("message", ""), notes=notes,
                              sources=[source_item(ev) for ev in data.get("evidence") or []],
-                             seconds=result.get("seconds"))
+                             seconds=result.get("seconds"),
+                             route=data.get("route"),                       # 경로 (lookup, filter, build …)
+                             items=data.get("answer") or [],                # 채점용 답 목록 (없으면 빈 목록)
+                             search_question=data.get("search_question"))   # 서버가 다시 쓴 질문 (후속 질문일 때)
+
+
+def previous_question(messages):
+    """다음 질문과 함께 보낼 previous: 마지막으로 성공한 질문·답 카드의 '다시 쓴 질문'.
+
+    뒤에서부터 훑어서 role=="assistant", kind=="qa", status=="ok" 인 첫 카드를 찾는다.
+    - 그 카드에 search_question 이 있으면 그것, 없으면 그 카드의 question (원래 질문)
+    - 어느 쪽이든 앞에서부터 PREVIOUS_MAX(300)자만 남긴다
+    - 그런 카드가 없으면 None (첫 질문, 오류 카드·빌드·안내 카드만 있을 때)
+
+    왜 원래 질문이 아니라 '다시 쓴 질문'인가:
+      서버(core/followup.py rewrite_followup)는 previous 에서 주어(캐릭터 이름 등)를 찾는다.
+      1턴 "카즈하 원소 뭐야?" -> 2턴 "그럼 무기는?" -> 3턴 "명의 자리는?" 일 때
+      3턴에 2턴 원문("그럼 무기는?")을 보내면 이름이 없어서 주어가 사라진다.
+      2턴을 다시 쓴 질문("카즈하 무기 알려줘")을 보내야 3턴도 카즈하로 이어진다.
+    왜 300자로 자르나:
+      다시 쓰기에 실패하면 서버가 앞 질문과 지금 질문을 이어 붙이는 방식(concat)을 써서 턴마다 길어진다.
+      300자를 넘겨 보내면 서버가 422 오류를 낸다.
+    평가 코드(core/conversation_check.py 의 chain 방식)와 똑같이 고른다 -> 평가 숫자가 화면 동작을 설명한다."""
+    for m in reversed(messages):            # reversed: 마지막 메시지부터 거꾸로
+        if m.get("role") == "assistant" and m.get("kind") == "qa" and m.get("status") == "ok":
+            q = m.get("search_question") or m.get("question") or ""   # 다시 쓴 질문이 없으면 원래 질문
+            return q[:PREVIOUS_MAX] or None                           # [:300] = 앞에서부터 300자
+    return None
 
 
 def guide_message(mid, kind, now, uid=None):

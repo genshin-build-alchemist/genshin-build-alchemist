@@ -138,9 +138,100 @@ class AnswerFromResultTest(unittest.TestCase):
         self.assertEqual([(s["k"], s["id"]) for s in m["sources"]],
                          [("빌드", cl.client.NO_DOC_ID), ("new_kind", cl.client.NO_DOC_ID)])
 
+    def test_ok_carries_route_items_search_question(self):
+        # 서버 칸 route · answer(-> items) · search_question 을 답 카드에 그대로 싣는다
+        data = {**OK_DATA, "search_question": "카에데하라 카즈하 원소 알려줘"}
+        m = cl.answer_from_result(2, "q", ok(data))
+        self.assertEqual((m["route"], m["items"], m["search_question"]),
+                         ("lookup", ["바람"], "카에데하라 카즈하 원소 알려줘"))
+
+    def test_missing_fields_are_safe(self):
+        # 예전 서버처럼 search_question 이 없고 answer 가 null 이어도 오류 없이 None / 빈 목록
+        data = {k: v for k, v in OK_DATA.items() if k != "route"}
+        m = cl.answer_from_result(2, "q", ok({**data, "answer": None}))
+        self.assertEqual((m["route"], m["items"], m["search_question"]), (None, [], None))
+
     def test_html_in_answer_stays_plain(self):
         m = cl.answer_from_result(2, "q", ok({**OK_DATA, "message": "<img src=x onerror=alert(1)>"}))
         self.assertFalse(m["rich"])      # 화면(chat.js)에서 escape해서 글자로 보여 준다
+
+
+def qa_card(mid, question, search_question=None, status="ok", kind="qa"):
+    """previous_question 테스트용 답 카드 (서버 답처럼 search_question 칸이 있음)."""
+    return cl.assistant_message(mid, question, status=status, kind=kind, search_question=search_question)
+
+
+def user(mid, text):
+    return cl.user_message(mid, text, NOW)
+
+
+class PreviousQuestionTest(unittest.TestCase):
+    """다음 질문과 함께 보낼 previous 고르기 (core/conversation_check.py 의 chain 방식과 같게)."""
+
+    def test_no_messages(self):
+        self.assertIsNone(cl.previous_question([]))
+
+    def test_first_turn_uses_search_question(self):
+        msgs = [user(1, "카즈하 원소 뭐야?"), qa_card(2, "카즈하 원소 뭐야?", "카즈하 원소 뭐야?")]
+        self.assertEqual(cl.previous_question(msgs), "카즈하 원소 뭐야?")
+
+    def test_falls_back_to_question(self):
+        # search_question 이 없는 카드(가짜 모드, 예전 서버)는 원래 질문을 쓴다
+        msgs = [user(1, "카즈하 원소 뭐야?"), qa_card(2, "카즈하 원소 뭐야?")]
+        self.assertEqual(cl.previous_question(msgs), "카즈하 원소 뭐야?")
+
+    def test_second_turn_uses_rewritten(self):
+        # 2턴 "그럼 무기는?" 의 답 카드에는 서버가 다시 쓴 질문이 있다 -> 원문이 아니라 그것을 보낸다
+        msgs = [user(1, "카즈하 원소 뭐야?"), qa_card(2, "카즈하 원소 뭐야?", "카즈하 원소 뭐야?"),
+                user(3, "그럼 무기는?"), qa_card(4, "그럼 무기는?", "카즈하 무기 알려줘")]
+        self.assertEqual(cl.previous_question(msgs), "카즈하 무기 알려줘")
+
+    def test_three_turn_chain_keeps_subject(self):
+        # 1턴 -> 2턴 -> 3턴을 이어서 돌린다. 턴마다 previous 를 고르고, 서버가 그걸로 다시 쓴다고 가정
+        rewrites = {("그럼 무기는?", "카즈하 원소 뭐야?"): "카즈하 무기 알려줘",
+                    ("명의 자리는?", "카즈하 무기 알려줘"): "카즈하 명의 자리 알려줘"}
+        msgs, sent = [], []
+        for q in ("카즈하 원소 뭐야?", "그럼 무기는?", "명의 자리는?"):
+            prev = cl.previous_question(msgs)
+            sent.append(prev)
+            sq = rewrites.get((q, prev), q)               # 가짜 서버: 다시 쓸 수 있으면 다시 쓴 질문
+            mid = cl.next_id(msgs)
+            msgs += [user(mid, q), qa_card(mid + 1, q, sq)]
+        # 3턴째에도 주어(카즈하)가 들어 있는 질문을 보낸다 (원문 "그럼 무기는?"이 아님)
+        self.assertEqual(sent, [None, "카즈하 원소 뭐야?", "카즈하 무기 알려줘"])
+        self.assertEqual(cl.previous_question(msgs), "카즈하 명의 자리 알려줘")
+
+    def test_skips_error_and_pending_cards(self):
+        # 오류 카드·대기 카드는 건너뛰고, 그 앞의 마지막 성공 카드를 쓴다
+        msgs = [user(1, "카즈하 원소 뭐야?"), qa_card(2, "카즈하 원소 뭐야?", "카즈하 원소 뭐야?"),
+                user(3, "그럼 무기는?"), cl.error_message(4, "그럼 무기는?"),
+                user(5, "명의 자리는?"), cl.pending_message(6, "명의 자리는?")]
+        self.assertEqual(cl.previous_question(msgs), "카즈하 원소 뭐야?")
+
+    def test_only_error_cards(self):
+        msgs = [user(1, "q"), cl.error_message(2, "q")]
+        self.assertIsNone(cl.previous_question(msgs))
+
+    def test_build_and_guide_cards_only(self):
+        # 빌드 카드(kind="build")와 안내 카드(role="guide")는 질문·답이 아니라서 쓰지 않는다
+        msgs = [cl.guide_message(1, "help", NOW), cl.build_user_message(2, "123456789", NOW),
+                qa_card(3, "UID 123456789 빌드 추천", kind="build"),
+                cl.guide_message(4, "build_ready", NOW, uid="123456789")]
+        self.assertIsNone(cl.previous_question(msgs))
+
+    def test_build_card_after_qa_is_skipped(self):
+        msgs = [user(1, "카즈하 원소 뭐야?"), qa_card(2, "카즈하 원소 뭐야?", "카즈하 원소 뭐야?"),
+                qa_card(3, "UID 123456789 빌드 추천", kind="build")]
+        self.assertEqual(cl.previous_question(msgs), "카즈하 원소 뭐야?")
+
+    def test_longer_than_max_keeps_first_300(self):
+        # concat 폴백으로 길어진 질문: 앞에서부터 300자만 남긴다 (서버 previous max_length 300)
+        long_q = "가" * 250 + "나" * 100                  # 350자
+        msgs = [user(1, "q"), qa_card(2, "q", long_q)]
+        prev = cl.previous_question(msgs)
+        self.assertEqual(cl.PREVIOUS_MAX, 300)
+        self.assertEqual(len(prev), 300)
+        self.assertEqual(prev, long_q[:300])
 
 
 class FakeTest(unittest.TestCase):
