@@ -31,8 +31,12 @@ def _result(ok, seconds, data=None, error=None):
     return {"ok": ok, "data": data, "error": error, "seconds": round(seconds, 2)}
 
 
-def ask_api(api_url, question, timeout=TIMEOUT):
+def ask_api(api_url, question, timeout=TIMEOUT, previous=None):
     """질문을 보내고 결과를 돌려준다. 오류가 나도 예외를 던지지 않고 안내 문구를 담아 돌려준다.
+
+    previous: 바로 앞 질문 (심화 2-2 후속 질문, 선택값). 있으면 서버가 "그럼 카치나는?"을
+              "카치나 명의 자리 알려줘"처럼 다시 써서 찾는다. 없으면(None·빈 글자) 예전처럼 질문만 보낸다.
+              무엇을 넘길지는 chat_logic.previous_question 이 고른다.
 
     돌려주는 값: {"ok": bool, "data": API 응답 dict 또는 None, "error": 안내 문구 또는 None,
                  "seconds": 화면에서 잰 응답 시간(요청 보낸 시각 ~ 받은 시각)}
@@ -46,10 +50,14 @@ def ask_api(api_url, question, timeout=TIMEOUT):
 
     # 2) 주소 끝의 / 를 지우고 /ask 를 붙인다 ("https://x.app/" -> "https://x.app/ask")
     url = (api_url or "").strip().rstrip("/") + "/ask"
+    # 요청 본문: previous 가 있을 때만 칸을 넣는다 (없으면 예전과 똑같이 {"question": ...} 만)
+    body = {"question": question}
+    if previous:
+        body["previous"] = previous
     start = time.perf_counter()
     # 3) 요청 보내기. 네트워크 오류는 종류별로 잡아서 사람이 읽을 안내 문구로 바꾼다
     try:
-        r = httpx.post(url, json={"question": question}, headers=HEADERS, timeout=timeout)
+        r = httpx.post(url, json=body, headers=HEADERS, timeout=timeout)
     except (httpx.UnsupportedProtocol, httpx.InvalidURL):
         return _result(False, time.perf_counter() - start, error=MSG_BAD_URL)
     except (httpx.ConnectError, httpx.ConnectTimeout):

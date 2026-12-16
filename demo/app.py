@@ -55,9 +55,11 @@ def handle_event(name, value):
         text = str(value or "").strip()
         if not text:
             return
+        # previous: 바로 앞 성공한 답의 '다시 쓴 질문' (후속 질문용, 없으면 None). 새 카드를 붙이기 전에 고른다
+        previous = cl.previous_question(msgs)
         # 내 질문(mid) + 대기 카드(mid+1)를 붙이고, "mid+1 카드 자리에 답을 넣어라"는 할 일을 남긴다
         msgs += [cl.user_message(mid, text, now), cl.pending_message(mid + 1, text)]
-        ss.job = {"type": "ask", "id": mid + 1, "question": text}
+        ss.job = {"type": "ask", "id": mid + 1, "question": text, "previous": previous}
     elif name == "build":
         uid = str(value or "").strip()
         if not cl.is_uid(uid):          # 화면에서 막지만 한 번 더 확인
@@ -87,7 +89,7 @@ def run_job(job):
     api_url = read_api_url()
     if not api_url:
         return cl.error_message(job["id"], job["question"], cl.NO_API_URL)
-    result = ask_api(api_url, job["question"])
+    result = ask_api(api_url, job["question"], previous=job.get("previous"))   # previous 가 None 이면 예전과 같음
     return cl.answer_from_result(job["id"], job["question"], result)
 
 

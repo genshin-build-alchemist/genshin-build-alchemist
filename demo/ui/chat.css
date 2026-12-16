@@ -268,6 +268,8 @@ button{font:inherit}
 .note.warn{border-color:var(--warn);background:rgba(232,176,75,.12);color:var(--text)}
 .note.orange{border-color:var(--accent2);background:var(--orange-soft);color:#a5541c;margin-top:0;font-weight:600}
 .note.err{border-color:#d9534f;background:rgba(217,83,79,.10);color:#c0392b;margin-top:0;font-weight:600}
+/* 후속 질문: 다시 쓴 질문 안내 (답 위에 오므로 위 여백 없이 아래 여백) */
+.note.rewrite{margin-top:0;margin-bottom:10px;word-break:keep-all}
 .a .ans b.or,.a.guide .ans b.or{color:var(--accent2)}
 .sc .no{background:var(--gray-tag);color:var(--muted)}
 .sc b.gr{color:var(--green)}

@@ -50,6 +50,28 @@ class AskApiTest(unittest.TestCase):
         self.assertEqual(kwargs["headers"]["ngrok-skip-browser-warning"], "true")
         self.assertGreaterEqual(kwargs["timeout"].read, 60)      # 실제 모델을 기다릴 만큼 넉넉하게
 
+    # ----- previous (심화 2-2 후속 질문) -----
+    def test_previous_is_sent_when_given(self):
+        # previous 가 있으면 요청 본문에 previous 칸이 함께 들어간다
+        with mock.patch("demo.client.httpx.post", return_value=fake_response(200, OK_BODY)) as post:
+            result = client.ask_api(URL, "그럼 무기는?", previous="카즈하 원소 알려줘")
+        self.assertTrue(result["ok"])
+        self.assertEqual(post.call_args.kwargs["json"], {"question": "그럼 무기는?", "previous": "카즈하 원소 알려줘"})
+
+    def test_previous_not_sent_when_missing(self):
+        # previous 없이 부르면(None·빈 글자) 예전과 똑같이 question 만 보낸다
+        for prev in (None, ""):
+            with self.subTest(previous=prev):
+                with mock.patch("demo.client.httpx.post", return_value=fake_response(200, OK_BODY)) as post:
+                    client.ask_api(URL, "질문", previous=prev)
+                self.assertEqual(post.call_args.kwargs["json"], {"question": "질문"})
+
+    def test_previous_keeps_result_shape(self):
+        # previous 를 넣어도 돌려주는 값의 칸(ok, data, error, seconds)은 그대로
+        with mock.patch("demo.client.httpx.post", return_value=fake_response(200, OK_BODY)):
+            result = client.ask_api(URL, "질문", previous="앞 질문")
+        self.assertEqual(set(result), {"ok", "data", "error", "seconds"})
+
     def test_trailing_slash_in_url(self):
         with mock.patch("demo.client.httpx.post", return_value=fake_response(200, OK_BODY)) as post:
             client.ask_api(URL + "/", "질문")
