@@ -58,6 +58,10 @@ class FollowupTest(unittest.TestCase):
         self.assertEqual(rw("카치나 명의 자리 알려줘", "고유 특성 1은?"), ("카치나 고유 특성 1은?", "fill"))
         self.assertEqual(rw("불 원소 캐릭터 누구 있어?", "5성만")[1], "concat")
 
+    def test_relation_question_is_followup(self):
+        # 12/16 준규님: '같은 입구에서…'는 앞 질문과의 관계를 묻는 후속 질문
+        self.assertNotEqual(rw("연무 비경: 교묘 알려줘", "같은 입구에서 수요일에 열리는 비경은?")[1], "original")
+
     def test_subject_from_search(self):
         # 앞 질문에 이름이 없으면 그 질문으로 찾은 스킬 문서의 캐릭터를 주어로
         self.assertEqual(rw("적에게 스칸다 씨앗을 새기는 스킬이 뭐야?", "원소 폭발은?"), ("나히다 원소 폭발은?", "fill"))
