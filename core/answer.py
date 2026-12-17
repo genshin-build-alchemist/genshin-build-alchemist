@@ -467,10 +467,19 @@ def _ground_words(text):
     return out
 
 
+def _squash(text):
+    return re.sub(r"\s+", "", str(text)).lower()
+
+
 def ground_check(sentence, evidence_text, min_ratio=GROUND_MIN_RATIO):
-    """(근거에 맞는지, 이유). 이유: '' / '숫자' / '낱말'."""
+    """(근거에 맞는지, 이유). 이유: '' / '숫자' / '이름' / '낱말'."""
     if set(NUMBER.findall(sentence)) - set(NUMBER.findall(evidence_text)):
         return False, "숫자"
+    # 이름은 하나만 틀려도 틀린 답이라 따로 엄격하게 본다 (12/17 준규님 talent-07: '감우 원소 폭발은 「 crumbling skyfall」이다'가
+    # 낱말 비율로는 통과). 「」 안의 이름과 영어 낱말(3글자 이상)은 근거에 그대로 있어야 한다
+    names = re.findall(r"「([^」]+)」", sentence) + re.findall(r"[A-Za-z]{3,}", sentence)
+    if any(_squash(n) not in _squash(evidence_text) for n in names):
+        return False, "이름"
     words = _ground_words(sentence)
     if not words:
         return True, ""
