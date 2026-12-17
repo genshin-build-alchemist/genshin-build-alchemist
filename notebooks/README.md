@@ -29,6 +29,7 @@
 | `02_model_compare.ipynb` | 모델 비교: 프롬프트 고정, 모델(1.5B / 3B / 7B) · GPU · 정밀도만 바꿔 DEV 60문항으로 macro F1 · 응답 시간 비교. 셀 4의 `METHOD`로 단계를 고름 (GitHub 버전은 `"rag_v4"`) | 사용 가능 |
 | `03_aux_metrics-V2.ipynb` | 보조 지표(정답률 · 거절 정확도 · 환각률) **최신본**: `dev_*-V2` 결과를 읽음 (`TARGETS`는 baseline ~ rag_v4_post) | 사용 가능 (지금 기준) |
 | `03_aux_metrics.ipynb` | 03의 이전 판: `-V2`가 없는 예전 DEV 결과 이름을 읽음 | 기록용 |
+| `04_rag_v6_check.ipynb` | 서비스 방식(rag_v6) 점검: 검색 평가셋 DEV(`search_v1-dev`, 100문항)를 챗봇 그대로 돌려 경로 · 답 출처(모델 문장 / 모델 `[]` → 근거 줄) · 정답 문서 순위를 봄. 셀 8에 예전 결과 JSON을 넣으면 전후 비교. 결과 이름에 커밋이 붙음 (`answer_rag_v6-search_v1-dev-<커밋>`) | 사용 가능 |
 | `item_search_eval.ipynb` | 아이템(무기 · 성유물) 검색 평가: 벡터 검색과 챗봇 방식(이름 → 벡터)의 Hit@1 · Hit@5. 결과 정리는 [`docs/item_search_eval.md`](../docs/item_search_eval.md) | 사용 가능 |
 
 - **같은 번호가 두 개면 `_V2`(`-V2`)가 붙은 쪽이 최신**입니다. 이전 판은 지우지 않고 기록으로 남깁니다.
