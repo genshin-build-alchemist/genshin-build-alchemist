@@ -24,6 +24,12 @@ class GroundCheckTest(unittest.TestCase):
         self.assertEqual(ground_check("일반 공격과 강공격 피해가 12% 증가합니다.", text), (True, ""))
         self.assertEqual(ground_check("일반 공격과 강공격 피해가 50% 증가합니다.", text), (False, "숫자"))
 
+    def test_made_up_name_dropped(self):
+        # 12/17 준규님 talent-07: 근거에 없는 영어 이름을 지어냄
+        text = "\n".join(e["text"] for e in evidence("감우 원소 폭발 알려줘"))
+        self.assertEqual(ground_check("감우 원소 폭발은 「 crumbling skyfall」이다", text), (False, "이름"))
+        self.assertEqual(ground_check("감우 원소 폭발은 「쏟아지는 천화」이다", text), (True, ""))
+
     def test_paraphrase_kept_and_made_up_dropped(self):
         ev = evidence("아모스의 활 효과 뭐야?")
         kept, dropped = grounded_sentences([
