@@ -82,6 +82,21 @@ def load_index(path=None):
         docs = [d for d in (json.loads(line) for line in f if line.strip()) if d["kind"] in DOC_KINDS]
     return Bm25(docs)
 
+@lru_cache(maxsize=1)
+def load_vectors(path=None):
+    import numpy as np
+    path = Path(path or DATA_DIR / "embeddings" / "doc__Snowflake__all.npy")
+    if not path.exists():
+        return None
+    vectors = np.load(path)
+    with open(path.with_suffix(".jsonl"), encoding="utf-8") as f:
+        ids = []
+        for line in f:
+            ids.append(json.loads(line)["doc_id"])
+    from sentence_transformers import SentenceTransformer
+    embedder = SentenceTransformer("dragonkue/snowflake-arctic-embed-l-v2.0-ko")
+    return embedder, vectors, ids
+
 
 def _evidence(doc, score):
     return {"kind": doc["kind"], "title": doc["title"], "text": doc["text"], "doc_id": doc["doc_id"],
@@ -107,6 +122,68 @@ def judge_evidence(question, evidence, min_score=DOC_MIN_SCORE):
         evidence = [hit] + [e for e in evidence if e is not hit]
     return True, "", evidence
 
+def normalize(results):
+    if len(results) == 0:
+        return []
+
+    scores = []
+    for d_id, s in results:
+        scores.append(s)
+    max_score = max(scores)
+    min_score = min(scores)
+
+    if max_score == min_score:  # = 저장 / == 같은지 비교
+        return [(d_id, 1.0) for d_id, s in results]
+        # results(입력, 짝 리스트) ≠ result(아래서 만드는 상자)
+
+    result = []
+    for d_id, s in results:
+        n = (s - min_score) / (max_score - min_score)
+        result.append((d_id, n))  # append는 하나만 받음 → 짝은 괄호로 한 번 더 묶기
+    return result
+
+
+def weighted_sum(keyword_norm, vector_norm, keyword_weight=0.7, vector_weight=0.3):
+    # 키워드 0.7 / 벡터 0.3: DEV에서 BM25가 강해서 키워드 쪽을 크게 둠 (최종값은 회의에서 결정)
+    score_by_item = {}
+    # 같은 아이템을 이름으로 찾아서 점수를 더하기 위해 빈 딕셔너리를 준비
+    # 딕셔너리인 이유는 이름과 점수를 바로 찾을 수 있어서
+
+    # 키워드와 벡터를 각각 나눠서 가중치를 계산(각각에 곱해지는 가중치가 다르기 때문에)
+    for item, norm_score in keyword_norm:
+        weighted_score = keyword_weight * norm_score
+        if item not in score_by_item:
+            score_by_item[item] = weighted_score
+        else:
+            score_by_item[item] = score_by_item[item] + weighted_score
+
+    for item, norm_score in vector_norm:
+        weighted_score = vector_weight * norm_score   # 수정: weighted_norm → weighted_score (아래에서 쓰는 이름과 맞춤)
+        if item not in score_by_item:
+            # 벡터에는 있고 키워드에는 없는 데이터가 있기 때문에 그 경우에만 if 작동
+            score_by_item[item] = weighted_score
+        else:
+            # 나머지는 겹치는 데이터 이름들이라 else 작동
+            score_by_item[item] = score_by_item[item] + weighted_score
+
+    return sorted(score_by_item.items(), key=lambda pair: pair[1], reverse=True)
+
+def rrf(rank_lists, k=60):  # k=60인 이유는 1등이 독식하는 것을 막기 위해
+    # rank_lists: 순위표(doc_id만 순서대로) 여러 개를 담은 리스트
+    # rank_score = 1/(k+rank) -> rrf를 구하는 공식
+    score_by_item = {}  # doc_id → 합친 점수를 담을 딕셔너리
+    for rank_list in rank_lists:
+        rank = 0
+        for keyword_result in rank_list:
+            rank = rank + 1
+            rank_score = 1 / (k + rank)
+            if keyword_result not in score_by_item:
+                score_by_item[keyword_result] = rank_score
+            else:
+                score_by_item[keyword_result] = score_by_item[keyword_result] + rank_score
+
+    return sorted(score_by_item.items(), key=lambda pair: pair[1], reverse=True)
+
 
 def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
     """질문 -> 근거 문서 목록.
@@ -125,7 +202,38 @@ def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=No
     first = []
     if slot:
         first = [i for i in candidates if index.docs[i]["metadata"].get("slot") == slot]
-    ranked = index.search(question, k=k + len(first), candidates=candidates)
+    ranked = index.search(question, k=len(candidates), candidates=candidates)
+    bm25_raw = dict(ranked)   # 덮어쓰기 전에 원래 BM25 점수 저장 (BM25 번호 → 점수)
+    b_res = []
+    for i, s in ranked:
+        b_res.append((index.ids[i], s))
+    vec = load_vectors()
+    if vec is not None:
+        embedder, vectors, vec_ids = vec
+        q = embedder.encode([question], convert_to_numpy=True, normalize_embeddings=True, prompt_name="query").astype("float32")[0]
+        v_scores = vectors @ q
+        vec_pos = {}
+        for j, d in enumerate(vec_ids):
+            vec_pos[d] = j
+        v_res = []
+        for i in candidates:
+            d = index.ids[i]
+            v_res.append((d, v_scores[vec_pos[d]]))
+        b_norm = normalize(b_res)
+        v_norm = normalize(v_res)
+        merged = weighted_sum(b_norm, v_norm)   # 가중합 0.7/0.3 (기본값은 회의에서 결정)
+        b_ids = []
+        for d, s in b_res:
+            b_ids.append(d)
+        v_sorted = sorted(v_res, key=lambda pair: pair[1], reverse=True)
+        v_ids2 = []
+        for d, s in v_sorted:
+            v_ids2.append(d)
+        # merged = rrf([b_ids, v_ids2])   # RRF 비교용 (DEV doc 92.0/94.0/1, 근거없음 2)
+        ranked = []
+        for d, s in merged[:k + len(first)]:
+            num = index.ids.index(d)
+            ranked.append((num, bm25_raw.get(num, 0.0)))
     if not ranked and character:                    # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
         ranked = [(i, 0.0) for i in candidates[:k]]
     scores = dict(ranked)
