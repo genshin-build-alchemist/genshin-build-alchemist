@@ -82,6 +82,7 @@ def load_index(path=None):
         docs = [d for d in (json.loads(line) for line in f if line.strip()) if d["kind"] in DOC_KINDS]
     return Bm25(docs)
 
+
 @lru_cache(maxsize=1)
 def load_vectors(path=None):
     import numpy as np
@@ -122,6 +123,7 @@ def judge_evidence(question, evidence, min_score=DOC_MIN_SCORE):
         evidence = [hit] + [e for e in evidence if e is not hit]
     return True, "", evidence
 
+
 def normalize(results):
     if len(results) == 0:
         return []
@@ -132,22 +134,20 @@ def normalize(results):
     max_score = max(scores)
     min_score = min(scores)
 
-    if max_score == min_score:  # = 저장 / == 같은지 비교
+    if max_score == min_score:
         return [(d_id, 1.0) for d_id, s in results]
-        # results(입력, 짝 리스트) ≠ result(아래서 만드는 상자)
 
     result = []
     for d_id, s in results:
         n = (s - min_score) / (max_score - min_score)
-        result.append((d_id, n))  # append는 하나만 받음 → 짝은 괄호로 한 번 더 묶기
+        result.append((d_id, n))
     return result
 
 
 def weighted_sum(keyword_norm, vector_norm, keyword_weight=0.7, vector_weight=0.3):
     # 키워드 0.7 / 벡터 0.3: DEV에서 BM25가 강해서 키워드 쪽을 크게 둠 (최종값은 회의에서 결정)
     score_by_item = {}
-    # 같은 아이템을 이름으로 찾아서 점수를 더하기 위해 빈 딕셔너리를 준비
-    # 딕셔너리인 이유는 이름과 점수를 바로 찾을 수 있어서
+    # doc_id별로 점수를 더하기 위한 딕셔너리
 
     # 키워드와 벡터를 각각 나눠서 가중치를 계산(각각에 곱해지는 가중치가 다르기 때문에)
     for item, norm_score in keyword_norm:
@@ -158,7 +158,7 @@ def weighted_sum(keyword_norm, vector_norm, keyword_weight=0.7, vector_weight=0.
             score_by_item[item] = score_by_item[item] + weighted_score
 
     for item, norm_score in vector_norm:
-        weighted_score = vector_weight * norm_score   # 수정: weighted_norm → weighted_score (아래에서 쓰는 이름과 맞춤)
+        weighted_score = vector_weight * norm_score
         if item not in score_by_item:
             # 벡터에는 있고 키워드에는 없는 데이터가 있기 때문에 그 경우에만 if 작동
             score_by_item[item] = weighted_score
@@ -167,6 +167,7 @@ def weighted_sum(keyword_norm, vector_norm, keyword_weight=0.7, vector_weight=0.
             score_by_item[item] = score_by_item[item] + weighted_score
 
     return sorted(score_by_item.items(), key=lambda pair: pair[1], reverse=True)
+
 
 def rrf(rank_lists, k=60):  # k=60인 이유는 1등이 독식하는 것을 막기 위해
     # rank_lists: 순위표(doc_id만 순서대로) 여러 개를 담은 리스트
