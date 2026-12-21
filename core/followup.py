@@ -23,6 +23,10 @@ POINTER_RE = re.compile(r"(?:^|\s)(그럼|그러면|그리고|그때|그거|그�
 BUILD_TOPIC_RE = re.compile(r"^(무기|성유물|주옵션|파티|조합)\s*(?:은|는|도|는요|은요)?\s*[?？]*$")
 THING_POINTER_RE = re.compile(r"그 ?(책|재료|소재)")
 VERSION_RE = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.])")
+# 앞 질문의 버전(7.2 등)은 지금 질문이 '변경'을 물을 때만 이어 받는다.
+# 12/21 수현님: '7.2 패치 신규 캐릭터' 뒤의 '청록색 그림자 4세트 효과는?'·'좋아하는 음식은?'·'카즈하 원소'에
+# 7.2가 붙어 패치 기록만 나왔고, 다시 쓴 질문이 다음 턴의 앞 질문이 되어 7.2가 끝까지 따라다녔다
+CHANGE_RE = re.compile(r"바뀌|바뀐|바꼈|변경|수정|추가|너프|버프|상향|하향|패치|그때")
 # 이름만 남은 질문('카치나는?', '그럼 북풍의 고리는?')인지 볼 때 이름 뒤에 붙어도 되는 말
 BARE_TAIL_RE = re.compile(r"^\s*(?:은|는|도|이랑|랑|하고)?\s*(?:어때|어때요|뭐야|는요|요)?\s*[?？.!]*\s*$")
 
@@ -81,6 +85,8 @@ def is_standalone(router, question, previous):
     compact = re.sub(r"\s", "", question)
     if alone.route == "info":
         return True
+    if alone.route == "patch" and VERSION_RE.search(question):
+        return True          # 버전을 직접 말한 패치 질문('7.2 패치에서 새로 추가된 캐릭터는?')은 새 질문
     if alone.route == "filter":
         refine = re.search(r"만\s*[?？.!]*$", question) and router.route(previous).route == "filter"
         return not refine and (bool(FILTER_NOUN_RE.search(question)) or len(alone.conditions) >= 2)
@@ -108,8 +114,15 @@ def rewrite_followup(router, previous, question):
     prev_name, prev_span = find_subject(router, previous)
     if not prev_span:
         prev_name = prev_span = subject_from_search(router, previous)
+    characters = {full for full, _ in router.name_patterns}
+    if OUT_OF_DATA_RE.search(question) and prev_name not in characters and not find_subject(router, question)[0]:
+        # 데이터 밖 질문('좋아하는 음식은?')은 캐릭터에만 이어 붙인다 ('청록색 그림자 좋아하는 음식은?'은 뜻이 없다)
+        return Rewrite(question, "original")
     q_name, q_span = find_subject(router, question)
-    prev_version = VERSION_RE.search(previous)
+    # 버전을 이어 받는 경우: 변경을 묻는 질문이거나, 앞 질문이 패치 질문이고 지금 질문에 자기 주어가 없을 때
+    # ('6.0 닐루 명의 자리 변경점 알려줘' + '고유 특성은?' -> '6.0 닐루 고유 특성은?')
+    carry = CHANGE_RE.search(question) or (not q_name and router.route(previous).route == "patch")
+    prev_version = VERSION_RE.search(previous) if carry else None
     rest = _strip_pointers(question)
     if not q_name and not POINTER_RE.search(question) and not THING_POINTER_RE.search(question) \
             and is_standalone(router, question, previous):
@@ -124,7 +137,7 @@ def rewrite_followup(router, previous, question):
         if router.route(candidate).route == "build":
             return Rewrite(candidate, "fill")
     thing = THING_POINTER_RE.search(question)
-    if thing and prev_span and not q_name and prev_name in {full for full, _ in router.name_patterns}:
+    if thing and prev_span and not q_name and prev_name in characters:
         noun = "특성 책" if thing.group(1) == "책" else thing.group(1)
         candidate = re.sub(r"\s+", " ", POINTER_RE.sub(" ", question.replace(thing.group(), f"{prev_span} {noun}", 1))).strip()
         if router.route(candidate).route != "unknown":
