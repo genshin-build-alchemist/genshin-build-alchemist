@@ -31,11 +31,11 @@ def fake_vectors(scores):
 
 
 class FusionSettingsTest(unittest.TestCase):
-    def test_default_is_weighted_07(self):
+    def test_default_is_bm25(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GBA_FUSION", None)
             os.environ.pop("GBA_KEYWORD_WEIGHT", None)
-            self.assertEqual(fusion_settings(), ("weighted", 0.7))
+            self.assertEqual(fusion_settings(), ("bm25", 0.7))
 
     def test_env_changes_method(self):
         with mock.patch.dict(os.environ, {"GBA_FUSION": "RRF", "GBA_KEYWORD_WEIGHT": "0.9"}):

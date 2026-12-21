@@ -5,7 +5,7 @@
   - 설명으로 묻는 질문: '적에게 스칸다 씨앗을 새기는 스킬이 뭐야?', '화염 슬라임을 던지는 츄츄족 뭐야?'
   - 패치 기록이 규칙으로 안 찾아질 때: '사이노 명의 자리에 달 감전 반응이 추가된 변경 알려줘'
 
-검색은 하이브리드(2-1): 글자 2-gram BM25 + snowflake 벡터를 합친다 (결합 방식은 GBA_FUSION).
+검색은 하이브리드(2-1): 글자 2-gram BM25 + snowflake 벡터를 합칠 수 있다 (결합 방식은 GBA_FUSION, 기본은 BM25만).
 임베딩 파일(data/embeddings/doc__Snowflake__all.npy, .jsonl)이 없으면 BM25만 쓴다.
 라우터가 넘긴 문서 종류·캐릭터·버전으로 먼저 거르고(메타데이터 필터) 그 안에서 점수를 매긴다. 반환 형식:
   [{'kind', 'title', 'text', 'doc_id', 'data'(문서 메타데이터), 'score'(BM25), 'vector_score'(코사인 또는 None)}]
@@ -205,9 +205,11 @@ def rrf(rank_lists, k=60):  # k=60인 이유는 1등이 독식하는 것을 막�
 
 def fusion_settings():
     """결합 방식 설정 -> (방식, 키워드 가중치). 환경 변수로 바꾼다 (코드 수정 없이 비교하려고).
-    GBA_FUSION: weighted(가중합, 기본) / rrf / bm25(BM25만) / vector(벡터만)
+    GBA_FUSION: bm25(BM25만, 기본) / weighted(가중합) / rrf / vector(벡터만)
+    기본값 bm25: search_v1-dev 100문항에서 BM25 단독 Hit@1 84로 가장 높고 가장 빠르다 (12/21, docs/search_eval.md 14번).
+    search_v2(돌려 말하는 질문)로 다시 재서 바꿀 수 있다.
     GBA_KEYWORD_WEIGHT: 가중합의 키워드 가중치 (기본 0.7, 벡터는 1 - 이 값)"""
-    method = os.environ.get("GBA_FUSION", "weighted").strip().lower()
+    method = os.environ.get("GBA_FUSION", "bm25").strip().lower()
     if method not in FUSION_METHODS:
         raise ValueError(f"GBA_FUSION은 {', '.join(FUSION_METHODS)} 중 하나여야 합니다: {method}")
     weight = float(os.environ.get("GBA_KEYWORD_WEIGHT", "0.7"))
