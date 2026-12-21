@@ -30,6 +30,7 @@
 | `03_aux_metrics-V2.ipynb` | 보조 지표(정답률 · 거절 정확도 · 환각률) **최신본**: `dev_*-V2` 결과를 읽음 (`TARGETS`는 baseline ~ rag_v4_post) | 사용 가능 (지금 기준) |
 | `03_aux_metrics.ipynb` | 03의 이전 판: `-V2`가 없는 예전 DEV 결과 이름을 읽음 | 기록용 |
 | `04_rag_v6_check.ipynb` | 서비스 방식(rag_v6) 점검: 검색 평가셋 DEV(`search_v1-dev`, 100문항)를 챗봇 그대로 돌려 경로 · 답 출처(모델 문장 / 모델 `[]` → 근거 줄) · 정답 문서 순위를 봄. 셀 8에 예전 결과 JSON을 넣으면 전후 비교. 결과 이름에 커밋이 붙음 (`answer_rag_v6-search_v1-dev-<커밋>`) | 사용 가능 |
+| `05_fusion_compare.ipynb` | 하이브리드 결합 방식 비교 + 벡터 근거 기준 점검: BM25만 · 가중합 · RRF · 벡터만 · 설명 질문에만 하이브리드를 환경 변수(`GBA_FUSION`, `GBA_KEYWORD_WEIGHT`)로 바꿔 서비스 그대로(모델 없이) 채점하고, 벡터 기준별 '잘못 거절'과 '답 없는 질문 거절'을 봄. 셀 1의 `EVALSET`으로 `search_v1-dev`(100문항) / `search_v2-dev`(50문항)를 고름. GPU와 드라이브의 임베딩 파일(`doc__Snowflake__all`) 필요. 결과 이름 `fusion_compare-<평가셋>-<커밋>-<시각>`. 결과 정리는 [`docs/search_eval.md`](../docs/search_eval.md) 14·15절 | 사용 가능 |
 | `item_search_eval.ipynb` | 아이템(무기 · 성유물) 검색 평가: 벡터 검색과 챗봇 방식(이름 → 벡터)의 Hit@1 · Hit@5. 결과 정리는 [`docs/item_search_eval.md`](../docs/item_search_eval.md) | 사용 가능 |
 
 - **같은 번호가 두 개면 `_V2`(`-V2`)가 붙은 쪽이 최신**입니다. 이전 판은 지우지 않고 기록으로 남깁니다.
