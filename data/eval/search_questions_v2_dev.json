@@ -1,0 +1,475 @@
+{
+  "dataset_version": "search_v2-dev",
+  "sha256": "96c09fed10cf14a0fc0c3e1396b23ab8da2cf7f69692dedfa3784d95bec971da",
+  "data_source": "data/docs/documents_ko.jsonl (PR #77 문서 확장 후 2,785개)",
+  "rule": "정답 = gold_docs의 doc_id. 기준 문서와 규칙: docs/search_eval.md 14절",
+  "note": "다른 말로 묻는 질문으로 결합 방식·벡터 근거 기준을 조정하는 DEV. 정답 문서가 search_v1(DEV·평가용)·item_dev_v2와 겹치지 않음. search_v1 점수와 직접 비교하지 않음",
+  "counts": {
+    "total": 50,
+    "topic": {
+      "스킬": 14,
+      "명의 자리": 9,
+      "패치": 4,
+      "비경": 5,
+      "적": 9,
+      "육성 재료": 9
+    },
+    "qtype": {
+      "돌려 말하기": 30,
+      "말하듯 묻기·오타": 10,
+      "비슷한 문서 구분": 10
+    }
+  },
+  "questions": [
+    {
+      "id": "v2-para-01",
+      "question": "낚시할 때 가끔 물고기를 두 배로 잡게 해 주는 특성 뭐야?",
+      "gold_docs": [
+        "talent:thoma:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-02",
+      "question": "캘 수 있는 광석 자리를 지도에 표시해 주는 특성 뭐야?",
+      "gold_docs": [
+        "talent:ningguang:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-03",
+      "question": "나무 때려서 땔감 모을 때 더 얻을 수 있는 특성 뭐야?",
+      "gold_docs": [
+        "talent:aratakiitto:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-04",
+      "question": "물약 만들고 나서 재료를 조금 돌려받는 특성 뭐야?",
+      "gold_docs": [
+        "talent:lisa:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-05",
+      "question": "음식 먹고 체력 채울 때 가끔 더 많이 차게 해 주는 특성 뭐야?",
+      "gold_docs": [
+        "talent:yumemizukimizuki:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-06",
+      "question": "같은 팀 전원의 평타 레벨을 한 단계 높여 주는 특성 뭐야?",
+      "gold_docs": [
+        "talent:tartaglia:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-07",
+      "question": "벤치에 앉아 있다가도 싸우는 동료 피가 적어지면 알아서 실드 쳐 주는 특성은?",
+      "gold_docs": [
+        "talent:noelle:passive1"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-08",
+      "question": "풀이나 열매를 주우면 피가 조금씩 차는 특성 뭐야?",
+      "gold_docs": [
+        "talent:baizhu:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-09",
+      "question": "노래로 만든 원 안에 있으면 덜 지치게 해 주는 특성 뭐야?",
+      "gold_docs": [
+        "talent:barbara:passive1"
+      ],
+      "kind": "talent",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-10",
+      "question": "자기 피가 바닥나면 저절로 방어막이 생기는 명의 자리는 누구 거야?",
+      "gold_docs": [
+        "constellation:kaeya"
+      ],
+      "kind": "constellation",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-11",
+      "question": "활을 한 번 조준해서 쏘면 두 발이 나가는 명의 자리는 누구 거야?",
+      "gold_docs": [
+        "constellation:amber"
+      ],
+      "kind": "constellation",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-12",
+      "question": "교체해서 나오기만 해도 옆에 있는 적들한테 전기를 걸어 두는 명의 자리는 누구 거야?",
+      "gold_docs": [
+        "constellation:lisa"
+      ],
+      "kind": "constellation",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-13",
+      "question": "줄 타고 날아다니다 땅에 내려오면 발이 빨라지는 명의 자리는 누구 거야?",
+      "gold_docs": [
+        "constellation:kinich"
+      ],
+      "kind": "constellation",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-14",
+      "question": "세워 둔 가림막이 깨지면 기다리지 않고 바로 다시 세울 수 있는 명의 자리는?",
+      "gold_docs": [
+        "constellation:ningguang"
+      ],
+      "kind": "constellation",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-15",
+      "question": "세게 때리는 공격을 계속 써도 지치지 않게 되는 명의 자리는 누구 거야?",
+      "gold_docs": [
+        "constellation:hutao"
+      ],
+      "kind": "constellation",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-16",
+      "question": "앞을 못 봐서 소리랑 땅 울림으로 먹잇감을 쫓는 보스 뭐야?",
+      "gold_docs": [
+        "enemy:setekhwenut"
+      ],
+      "kind": "enemy",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-17",
+      "question": "옛날 코끼리처럼 덩치가 큰 야수 요정은 뭐야?",
+      "gold_docs": [
+        "enemy:fangedzealot"
+      ],
+      "kind": "enemy",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-18",
+      "question": "겉옷으로 몸을 가리고 몰래 다니는 귀 긴 야수 요정은 뭐야?",
+      "gold_docs": [
+        "enemy:longearedstriker"
+      ],
+      "kind": "enemy",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-19",
+      "question": "사람처럼 생겨서 혼자 움직이고 말없이 칼로만 싸우는 로봇 보스 뭐야?",
+      "gold_docs": [
+        "enemy:maguukenki"
+      ],
+      "kind": "enemy",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-20",
+      "question": "원래 하늘에서 신전을 지키다가 땅으로 떨어진 보스 뭐야?",
+      "gold_docs": [
+        "enemy:watcherfallenvigil"
+      ],
+      "kind": "enemy",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-21",
+      "question": "연금술 실험에 실패해서 버려졌는데 엄청 센 맹수 보스 뭐야?",
+      "gold_docs": [
+        "enemy:chimericwingedlion"
+      ],
+      "kind": "enemy",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-22",
+      "question": "좋은 향이 나서 비싼 향수 만들 때 쓰는 꽃 뭐야?",
+      "gold_docs": [
+        "material:lumidoucebell"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-23",
+      "question": "귀에 대면 파도 소리가 들린다는 바닷가 특산물 뭐야?",
+      "gold_docs": [
+        "material:starconch"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-24",
+      "question": "냄새만 맡아도 땀나고 물이 마시고 싶어지는 요리 재료 뭐야?",
+      "gold_docs": [
+        "material:jueyunchili"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-25",
+      "question": "뾰족하게 휘어 있어서 짐승한테 달라붙어 옮겨 다니는 열매 뭐야?",
+      "gold_docs": [
+        "material:wolfhook"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-26",
+      "question": "옛날에 사라진 곤충이 안에 들어 있는 보스 재료 뭐야?",
+      "gold_docs": [
+        "material:everamber"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-27",
+      "question": "공룡 발처럼 생긴 통통한 식물 특산물 뭐야?",
+      "gold_docs": [
+        "material:saurianclawsucculent"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-28",
+      "question": "바람도 안 부는데 천둥 치면 떨리는 풀 뭐야?",
+      "gold_docs": [
+        "material:nakuweed"
+      ],
+      "kind": "material",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-29",
+      "question": "너무 추워서 가만히 있으면 체력이 깎이는 비경 어디야?",
+      "gold_docs": [
+        "domain:domainofblessingelegiacrime"
+      ],
+      "kind": "domain",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-para-30",
+      "question": "공중에서 내려찍으면 크리 피해랑 공격력이 오르는 비경 어디야?",
+      "gold_docs": [
+        "domain:domainofblessingdeepfireconstruct"
+      ],
+      "kind": "domain",
+      "qtype": "돌려 말하기"
+    },
+    {
+      "id": "v2-casual-01",
+      "question": "느비예트 피 많을수록 물딜 쎄지는 특성 뭐임",
+      "gold_docs": [
+        "talent:neuvillette:passive2"
+      ],
+      "kind": "talent",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-02",
+      "question": "유라 평타 어케 때림?",
+      "gold_docs": [
+        "talent:eula:combat1"
+      ],
+      "kind": "talent",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-03",
+      "question": "피슬 까마귀 맞추면 번개 떨어지는 특성이 모야",
+      "gold_docs": [
+        "talent:fischl:passive1"
+      ],
+      "kind": "talent",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-04",
+      "question": "푸리나6돌하면 힐도됨?",
+      "gold_docs": [
+        "constellation:furina"
+      ],
+      "kind": "constellation",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-05",
+      "question": "나비아1돌 에너지 차는거 마자?",
+      "gold_docs": [
+        "constellation:navia"
+      ],
+      "kind": "constellation",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-06",
+      "question": "풀슬라임 불붙으면 잘타?",
+      "gold_docs": [
+        "enemy:dendroslime"
+      ],
+      "kind": "enemy",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-07",
+      "question": "타르탈리아보스 잡으면 머줌",
+      "gold_docs": [
+        "enemy:childe"
+      ],
+      "kind": "enemy",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-08",
+      "question": "세실리아꼿 어디서 캐",
+      "gold_docs": [
+        "material:cecilia"
+      ],
+      "kind": "material",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-09",
+      "question": "화욜에 이나즈마 특성책 캐는데 어디임",
+      "gold_docs": [
+        "domain:domainofmasterythunderingvalley"
+      ],
+      "kind": "domain",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-casual-10",
+      "question": "모나1돌 6.3에서 머 바꼈어",
+      "gold_docs": [
+        "patch:6.3:constellations:mona"
+      ],
+      "kind": "patch",
+      "qtype": "말하듯 묻기·오타"
+    },
+    {
+      "id": "v2-similar-01",
+      "question": "활이랑 법구 돌파할 때 모라를 절반만 쓰게 해 주는 특성 뭐야?",
+      "gold_docs": [
+        "talent:wanderer:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-02",
+      "question": "활 만들 때 쓴 광석을 일부 돌려받는 특성 뭐야?",
+      "gold_docs": [
+        "talent:ganyu:passive3"
+      ],
+      "kind": "talent",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-03",
+      "question": "필드 밖에 있을 때 쓰러진 동료를 체력 가득 채워서 살려 주는 명의 자리는 누구 거야?",
+      "gold_docs": [
+        "constellation:barbara"
+      ],
+      "kind": "constellation",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-04",
+      "question": "얼음 슬라임 중에 공기 속 물기로 보호막을 만드는 건 어떤 거야?",
+      "gold_docs": [
+        "enemy:largecryoslime"
+      ],
+      "kind": "enemy",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-05",
+      "question": "아를레키노 이기고 얻는 재료 중에 귀걸이는 뭐야?",
+      "gold_docs": [
+        "material:denialandjudgment"
+      ],
+      "kind": "material",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-06",
+      "question": "스네즈나야 무기 돌파 소재 비경 중에 수요일에 여는 데 어디야?",
+      "gold_docs": [
+        "domain:domainofforgeryseveredsteel"
+      ],
+      "kind": "domain",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-07",
+      "question": "몬드 특성 소재 비경 중에 화요일에 여는 데 어디야?",
+      "gold_docs": [
+        "domain:domainofmasteryfrozenabyss"
+      ],
+      "kind": "domain",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-08",
+      "question": "느비예트 특성에 달 결정 반응이 추가된 변경 알려줘",
+      "gold_docs": [
+        "patch:6.3:talents:neuvillette"
+      ],
+      "kind": "patch",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-09",
+      "question": "도리 특성에 별 초전도 반응이 추가된 변경 알려줘",
+      "gold_docs": [
+        "patch:6.7:talents:dori"
+      ],
+      "kind": "patch",
+      "qtype": "비슷한 문서 구분"
+    },
+    {
+      "id": "v2-similar-10",
+      "question": "스커크 특성에 별 확산 반응이 추가된 변경 알려줘",
+      "gold_docs": [
+        "patch:7.0:talents:skirk"
+      ],
+      "kind": "patch",
+      "qtype": "비슷한 문서 구분"
+    }
+  ]
+}
