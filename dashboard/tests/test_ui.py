@@ -4,12 +4,31 @@
 """
 import sys
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 DASHBOARD = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DASHBOARD))
 
-from lib import loader, ui  # noqa: E402
+from lib import live, loader, ui  # noqa: E402
+
+REAL_FETCH = live.fetch_rows     # 진짜 조회 함수 (10분 캐시 포함). 아래 테스트들이 가짜로 바꾸기 전에 잡아 둔다
+
+
+def fake_ops_result():
+    """운영 현황 탭용 가짜 조회 결과 (오늘 기준 최근 3일, 6줄). 테스트가 Neon 에 접속하지 않게 fetch_rows 대신 쓴다."""
+    now = datetime.now(live.KST).replace(hour=12, minute=0, second=0, microsecond=0)
+    def r(days_ago, route, found, seconds, answered_by, phrased_by):
+        return {"asked_at": now - timedelta(days=days_ago), "route": route, "found": found, "seconds": seconds,
+                "answered_by": answered_by, "phrased_by": phrased_by}
+    rows = [r(2, "lookup", True, 1.0, None, None),                 # 칸 추가 이전 기록 (분모에서 빠짐)
+            r(1, "lookup", True, 1.5, "data", "template"),
+            r(1, "filter", False, 0.5, "data", "template"),
+            r(0, "lookup", True, 2.0, "model", "model"),
+            r(0, "patch", True, 4.0, "model", "template"),
+            r(0, "unknown", False, 0.2, "data", "template")]
+    return {"rows": rows, "fetched_at": now}
 
 
 class PartsTest(unittest.TestCase):
@@ -101,7 +120,14 @@ class AppRunTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from streamlit.testing.v1 import AppTest
+        # 운영 현황 탭(첫 화면)이 실제 Neon 에 접속하지 않도록 조회 함수를 가짜 결과로 바꿔 끼운다
+        cls.db = mock.patch.object(live, "fetch_rows", return_value=fake_ops_result())
+        cls.db.start()
         cls.at = AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=60).run()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.stop()
 
     @staticmethod
     def md(at):
@@ -111,25 +137,70 @@ class AppRunTest(unittest.TestCase):
     def test_no_exception(self):
         self.assertEqual(list(self.at.exception), [])
 
-    def test_four_tab_buttons(self):
+    def test_five_tab_buttons(self):
         labels = [b.label for b in self.at.button if b.key and b.key.startswith("tab_")]
-        self.assertEqual(labels, ["성능 변화", "응답 시간", "보조 지표", "모델 비교"])
-        stages = [b.key for b in self.at.button if b.key and b.key.startswith("fab_")]
+        self.assertEqual(labels, ["운영 현황", "성능 변화", "응답 시간", "보조 지표", "모델 비교"])
+        at = self.tab(0)
+        self.assertEqual([b.key for b in at.button if b.key and b.key.startswith("fab_")], [])   # 운영 현황엔 단계 버튼 없음
+        at = self.tab(1)
+        stages = [b.key for b in at.button if b.key and b.key.startswith("fab_")]
         self.assertEqual(stages, ["fab_rag_v5_data", "fab_rag_v5", "fab_rag_v4"])   # 최신 단계가 맨 위
 
-    def test_first_tab(self):
+    def test_first_tab_is_operations(self):
+        """처음 열면 운영 현황 (가짜 조회 결과 6줄: 거절 2 · 답 출처 기록 5)."""
         md = self.md(self.at)
         self.assertIn("원신 챗봇 성능 개선 대시보드", md)
-        self.assertIn('<span class="sn">rag_v5_data 실험 결과</span>', md)   # 처음엔 가장 최근 단계
-        self.assertIn("Info_v2 · 평가 121문항 · 데이터 7.2", md)
-        self.assertNotIn(ui.text.STALE_MSG, md)     # based_on이 최신
-        self.assertNotIn("**", md)                  # 굵게 표시가 모두 <b>로 바뀜
-        self.assertNotIn('class="chk"', md)         # 검증 경고 없음
-        self.assertEqual(len(self.at.expander), 1)  # 고른 탭만 그린다
+        self.assertIn("실서비스에서 챗봇이 어떻게 쓰이고 있나?", md)
+        for card in ['<div class="kl">질문 수</div><div class="kn">6<small>개</small></div><div class="kc">하루 평균 0.9개</div>',
+                     '<div class="kl">답변 거절 비율</div><div class="kn">33.3<small>%</small></div><div class="kc">2 / 6개</div>',
+                     '<div class="kl">평균 응답 시간</div><div class="kn">1.53<small>초</small></div>',
+                     '<div class="kl">최대 응답 시간</div><div class="kn">4.00<small>초</small></div>']:
+            self.assertIn(card, md)
+        self.assertEqual(len(self.at.get("plotly_chart")), 4)
+        self.assertIn("캐릭터 조회 (lookup)", md)                              # 경로 = 한국어 (코드)
+        for gone in ("10분", "Neon chat_logs", "날짜는 한국 시간 기준", "질문·답 내용은 가져오지 않아요"):
+            self.assertNotIn(gone, md)                                         # 화면 피드백으로 뺀 문구
+        self.assertNotIn("**", md)
+        self.assertEqual(len(self.at.expander), 1)                             # 집계 기준 보기
+        self.assertTrue({"chips_ops", "ops_live", "panel_o1", "panel_o4"} <= self.keys(self.at))
+        self.assertIn("ops_refresh", [b.key for b in self.at.button])
+
+    def test_ops_db_error_only_this_tab(self):
+        """DB 조회가 실패하면 운영 현황에만 안내하고, 다른 탭은 그대로 열린다."""
+        from streamlit.testing.v1 import AppTest
+        with mock.patch.object(live, "fetch_rows", side_effect=RuntimeError("접속 실패")):
+            at = AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=60).run()
+            self.assertEqual(list(at.exception), [])
+            self.assertTrue(any("대화 기록 DB에 연결하지 못했어요" in i.value for i in at.info))
+            self.assertIn("ops_refresh", [b.key for b in at.button])        # 다시 조회 버튼은 남는다
+            at = at.button(key="tab_1").click().run()
+            self.assertEqual(list(at.exception), [])
+            self.assertEqual(len(at.get("plotly_chart")), 1)                # 성능 변화는 정상
+
+    def test_refresh_reads_db_again(self):
+        """'지금 다시 조회'를 누르면 10분 캐시를 비우고 DB 를 다시 읽는다. 조회 시각은 초까지 보인다.
+        진짜 fetch_rows(캐시 포함)를 쓰고, 접속(psycopg.connect)만 가짜로 바꿔 접속 횟수를 센다 -> Neon 에는 접속하지 않음."""
+        import re
+        from streamlit.testing.v1 import AppTest
+        conn = mock.MagicMock()
+        conn.__enter__.return_value.execute.return_value.fetchall.return_value = fake_ops_result()["rows"]
+        REAL_FETCH.clear()
+        with mock.patch.object(live, "fetch_rows", REAL_FETCH), \
+             mock.patch.object(live, "database_url", return_value="postgresql://test"), \
+             mock.patch("psycopg.connect", return_value=conn) as connect:
+            at = AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=60).run()
+            self.assertEqual(connect.call_count, 1)
+            self.assertRegex(self.md(at), r"마지막 조회 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
+            at = at.button(key="tab_1").click().run().button(key="tab_0").click().run()
+            self.assertEqual(connect.call_count, 1)                  # 탭을 오가도 10분 캐시를 다시 쓴다
+            at = at.button(key="ops_refresh").click().run()
+            self.assertEqual(connect.call_count, 2)                  # 다시 조회 = DB 를 한 번 더 읽음
+            self.assertEqual(list(at.exception), [])
+        REAL_FETCH.clear()
 
     def test_layout_keys(self):
         """회색 상자는 key를 붙인 container에 CSS로 칠한다 (st-key-dk, st-key-panel_*)."""
-        self.assertTrue({"dk", "panel_c2a", "panel_c2b", "panel_c2c"} <= self.keys(self.tab(1)))
+        self.assertTrue({"dk", "panel_c2a", "panel_c2b", "panel_c2c"} <= self.keys(self.tab(2)))
 
     @staticmethod
     def keys(at):
@@ -146,15 +217,23 @@ class AppRunTest(unittest.TestCase):
         return out
 
     def tab(self, i, stage=None):
-        """탭(과 실험 단계)을 눌러 다시 그린 화면. 다른 테스트가 바꾼 상태를 덮어쓰려고 둘 다 직접 누른다."""
-        at = self.at.button(key=f"fab_{stage or 'rag_v5_data'}").click().run()
-        at = at.button(key=f"tab_{i}").click().run()
+        """탭(과 실험 단계)을 눌러 다시 그린 화면. 다른 테스트가 바꾼 상태를 덮어쓰려고 둘 다 직접 누른다.
+        탭을 먼저 누른다: 실험 단계 버튼은 단계를 쓰는 탭에만 있다 (0번 운영 현황에는 없음)."""
+        at = self.at.button(key=f"tab_{i}").click().run()
+        if i > 0:
+            at = at.button(key=f"fab_{stage or 'rag_v5_data'}").click().run()
         self.assertEqual(list(at.exception), [])
         return at
 
     def test_tab1_performance(self):
-        at = self.tab(0)
+        at = self.tab(1)
         md = self.md(at)
+        self.assertIn('<span class="sn">rag_v5_data 실험 결과</span>', md)   # 가장 최근 단계
+        self.assertIn("Info_v2 · 평가 121문항 · 데이터 7.2", md)
+        self.assertNotIn(ui.text.STALE_MSG, md)     # based_on이 최신
+        self.assertNotIn("**", md)                  # 굵게 표시가 모두 <b>로 바뀜
+        self.assertNotIn('class="chk"', md)         # 검증 경고 없음
+        self.assertEqual(len(at.expander), 1)       # 고른 탭만 그린다
         for card in ['<div class="kl">전체</div><div class="kn">0.992</div><div class="dl good">▲ +0.040</div>',
                      '<div class="kl">캐릭터 조회</div><div class="kn">0.989</div><div class="dl same">= 0.000</div>',
                      '<div class="kl">조건 검색</div><div class="kn">1.000</div><div class="dl good">▲ +0.110</div>',
@@ -170,7 +249,7 @@ class AppRunTest(unittest.TestCase):
         self.assertIn('<div class="res lh15">', md)    # 문제점 표 줄 간격
 
     def test_tab2_response_time(self):
-        at = self.tab(1)
+        at = self.tab(2)
         md = self.md(at)
         self.assertIn("Dev · 60문항", md)              # 응답 시간은 DEV 60문항 (한 런타임 측정)
         for card in ['<div class="kn">1.004<small>초</small></div><div class="dl good">▼ −0.659초</div>',
@@ -183,7 +262,7 @@ class AppRunTest(unittest.TestCase):
         self.assertIn("올바른 거절은 3 → 4건으로 늘었고", md)
 
     def test_tab3_aux(self):
-        at = self.tab(2)
+        at = self.tab(3)
         md = self.md(at)
         for card in ['<div class="kn">99.2%</div><div class="dl good">▲ +8.3%p</div>',
                      '<div class="kn">100.0%</div><div class="dl good">▲ +25.0%p</div>',
@@ -198,7 +277,7 @@ class AppRunTest(unittest.TestCase):
         self.assertNotIn("유형 구분 없음", md)           # 모든 단계에 환각 목록이 있음
 
     def test_tab4_model_compare_v5_data(self):
-        at = self.tab(3)
+        at = self.tab(4)
         md = self.md(at)
         for card in ['<div class="kl">Macro F1</div><div class="km"><span class="md">🥇</span>3B</div><div class="kv">1.0점(F1)</div>',
                      '🥇</span>1.5B · 3B · 7B</div><div class="kv">1.0점(F1)</div>',
@@ -212,7 +291,7 @@ class AppRunTest(unittest.TestCase):
         self.assertNotIn('class="chk"', md)
 
     def test_tab4_model_compare_v4(self):
-        at = self.tab(3, "rag_v4")
+        at = self.tab(4, "rag_v4")
         md = self.md(at)
         self.assertIn('<div class="kl">평균 응답 시간</div>', md)
         self.assertEqual(len(at.get("plotly_chart")), 5)

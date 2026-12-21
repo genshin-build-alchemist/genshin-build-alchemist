@@ -527,3 +527,114 @@ def perf_lines(rows):
     fig.update_layout(margin=dict(MARGIN, l=MARGIN["l"] + Y_TITLE_PAD + 7))   # '0.75'가 길어서 7px 더
     round_box(fig, "paper", height - MARGIN["t"] - MARGIN["b"])
     return fig
+
+
+# ---------- 운영 현황 (Neon chat_logs 실시간) ----------
+# 값은 live.summarize() 결과를 받는다. 막대 위·옆 숫자 라벨 + 툴팁은 다른 탭과 같은 방식.
+OPS_REFUSED = COLOR["filter"]     # 답변 거절 (주황)
+OPS_ANSWERED = COLOR["lookup"]    # 답함 · 데이터 · 기본 문장 (파랑)
+OPS_MODEL = COLOR["all"]          # 모델 (보라)
+
+
+def _date_x(daily):
+    """날짜별 그래프 x축 글자 ('12/21')."""
+    from .live import short_date
+    return [short_date(d["date"]) for d in daily]
+
+
+def ops_daily_count(daily):
+    """o1: 날짜별 질문 수 막대. 막대 위에 개수, 툴팁에 답변 거절 수."""
+    x = _date_x(daily)
+    tips = hover([([f"<b>{_esc(xx)}</b>", f"질문 <b>{d['n']}개</b> · 답변 거절 <b>{d['refused']}개</b>"], None)
+                  for xx, d in zip(x, daily)])
+    fig = go.Figure(go.Bar(x=x, y=[d["n"] for d in daily], width=SINGLE_BAR_W if len(daily) <= 3 else None,
+                           marker=dict(color=OPS_MODEL, cornerradius=3),
+                           text=[str(d["n"]) for d in daily], textposition="outside",
+                           textfont=dict(size=11, color=LABEL), cliponaxis=False, **tips))
+    height = 240
+    _layout(fig, height)
+    top = max([d["n"] for d in daily] + [1])
+    fig.update_layout(margin=dict(MARGIN, b=24 + X_LABEL_GAP))   # x축 이름이 없어서 아래 여백을 줄임
+    fig.update_xaxes(type="category")                            # 날짜 글자를 그대로 칸으로 (사이 날짜를 만들지 않게)
+    fig.update_yaxes(range=[0, top * 1.2], rangemode="tozero", showticklabels=True,
+                     showgrid=True, gridcolor=GRID, gridwidth=0.5)
+    return fig
+
+
+def ops_daily_time(daily):
+    """o2: 날짜별 평균 응답 시간 꺾은선. 질문이 없는 날은 점을 찍지 않는다(선이 끊김). 툴팁에 중앙값·최대."""
+    x = _date_x(daily)
+    tips = hover([([f"<b>{_esc(xx)}</b>",
+                    f"평균 <b>{fix(d['avg_seconds'])}초</b> · 중앙값 <b>{fix(d['median_seconds'])}초</b>",
+                    f"최대 <b>{fix(d['max_seconds'])}초</b> · 질문 {d['n']}개"], None)
+                  for xx, d in zip(x, daily)])
+    ys = [d["avg_seconds"] for d in daily]
+    fig = go.Figure(go.Scatter(
+        x=x, y=ys, mode="lines+markers+text", line=dict(color=COLOR["avg"], width=2.5),
+        marker=dict(size=9, color=COLOR["avg"], line=dict(color=BOX_BG, width=1.5)),
+        text=[fix(y, 2, missing="") for y in ys], textposition="top center", textfont=dict(size=11, color=LABEL),
+        cliponaxis=False, **tips))
+    height = 240
+    _layout(fig, height)
+    top = max([y for y in ys if y is not None] + [1])
+    fig.update_layout(margin=dict(MARGIN, b=24 + X_LABEL_GAP))
+    fig.update_xaxes(type="category")
+    fig.update_yaxes(range=[0, top * 1.3], showticklabels=True, ticksuffix="초",
+                     showgrid=True, gridcolor=GRID, gridwidth=0.5)
+    return fig
+
+
+def ops_routes(routes):
+    """o3: 경로별 질문 수 가로 쌓은 막대 = 답함(파랑) + 답변 거절(주황). 오른쪽 글자 = 비율 · 거절 비율.
+    많은 경로가 맨 위에 오도록 y축 순서를 뒤집는다."""
+    y = [r["label"] for r in routes]
+    tips = hover([([f"<b>{_esc(r['label'])}</b>",
+                    f"질문 <b>{r['n']}개</b> (전체의 {pct(r['share'])})",
+                    f"{dot(OPS_REFUSED)}답변 거절 <b>{r['refused']}개</b> ({pct(r['refusal_rate'])})",
+                    f"평균 응답 시간 <b>{fix(r['avg_seconds'])}초</b>"], None) for r in routes])
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=y, x=[r["n"] - r["refused"] for r in routes], orientation="h", name="답함",
+                         marker=dict(color=OPS_ANSWERED), **tips))
+    fig.add_trace(go.Bar(y=y, x=[r["refused"] for r in routes], orientation="h", name="답변 거절",
+                         marker=dict(color=OPS_REFUSED, cornerradius=3),
+                         text=[f"{r['n']}개 · {pct(r['share'])}  |  거절 {pct(r['refusal_rate'])}" for r in routes],
+                         textposition="outside", textfont=dict(size=11, color=LABEL), cliponaxis=False, **tips))
+    height = 70 + 34 * len(routes)
+    _layout(fig, height)
+    top = max([r["n"] for r in routes] + [1])
+    fig.update_layout(barmode="stack", bargap=0.35, margin=dict(MARGIN, l=150, r=16, b=24))
+    fig.update_xaxes(range=[0, top * 1.6], showticklabels=False, showline=False)   # 오른쪽 글자 자리를 남긴다
+    fig.update_yaxes(autorange="reversed", showticklabels=True, ticklabelstandoff=Y_LABEL_GAP,
+                     tickfont=dict(size=12, color=LABEL))
+    return fig
+
+
+def ops_sources(summary):
+    """o4: 답 출처(데이터 / 모델) · 답 생성(기본 문장 / 모델) 100% 가로 막대 2줄.
+    값이 None 인 기록은 이미 분모에서 빠져 있다 (live._source). 모르는 값은 회색으로 따로 붙인다."""
+    from .live import source_label
+    rows = [("답 출처", "answered_by", "data"), ("답 생성", "phrased_by", "template")]
+    fig = go.Figure()
+    for name, field, first in rows:
+        s = summary[field]
+        values = [first, "model"] + sorted(v for v in s["counts"] if v not in (first, "model"))
+        for v in values:
+            c = s["counts"].get(v, 0)
+            if not c:
+                continue
+            rate = s["rates"][v]
+            color = OPS_ANSWERED if v == first else OPS_MODEL if v == "model" else COLOR["avg"]
+            label = source_label(field, v)
+            fig.add_trace(go.Bar(
+                y=[name], x=[rate], orientation="h", marker=dict(color=color),
+                text=[f"{label} {pct(rate)} ({c}개)"], textposition="inside", insidetextanchor="middle",
+                textfont=dict(size=12, color="#1A1A19" if v == first else "#F1EFE8"),
+                **hover([([f"<b>{name} · {_esc(label)}</b>", f"<b>{c}개</b> / 기록된 {s['known']}개 ({pct(rate)})"],
+                          None)])))
+    height = 150
+    _layout(fig, height)
+    fig.update_layout(barmode="stack", bargap=0.35, margin=dict(MARGIN, l=90, r=16, b=12))
+    fig.update_xaxes(range=[0, 1], showticklabels=False, showline=False)
+    fig.update_yaxes(autorange="reversed", showticklabels=True, ticklabelstandoff=Y_LABEL_GAP,
+                     tickfont=dict(size=12, color=LABEL))
+    return fig

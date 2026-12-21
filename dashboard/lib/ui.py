@@ -71,6 +71,24 @@ CSS = """
 [class*="st-key-chips_"] .stMarkdown,[class*="st-key-chips_"] [data-testid="stMarkdownContainer"] {margin:0 !important; padding:0 !important; height:24px;}
 [class*="st-key-chips_"] .gd {margin:0; display:flex; align-items:center; height:24px;}
 .gd .chips-label {font-size:11px; color:#888780; margin-right:4px; line-height:24px;}
+/* 운영 현황 대제목 높이 맞춤 (app.py ops_title_gap): 실험 단계 상자(.st-key-fab)처럼 고정 위치라 자리를 차지하지 않고, 숨긴다 */
+.st-key-ops_gap {position:fixed; visibility:hidden; pointer-events:none; width:0 !important; height:0; overflow:hidden;}
+/* 운영 현황 머리 줄: 왼쪽 기간 칩(.st-key-chips_ops) · 오른쪽 마지막 조회 + '지금 다시 조회'(.st-key-ops_live) */
+/* 운영 현황 간격을 다른 탭과 같게. 다른 탭은 대제목·소제목·요약이 한 덩어리라 CSS 값 그대로이고,
+   운영 현황은 따로 된 요소라 Streamlit 요소 간격(16px)이 사이에 붙는다 -> 그만큼 뺀다
+   - 대제목 ↔ 기간 줄 = 30px (다른 탭 대제목 ↔ 소제목): 대제목 아래 여백 14px + 요소 간격 16px
+   - 기간 줄 ↔ 요약 상자 = 20px (다른 탭 소제목 ↔ 요약 상자): 요소 간격 16px + 요약 위 여백 4px */
+.gd .ops-head .qt {padding-bottom:14px;}
+.gd .ops-sum .sum {margin-top:4px;}
+.st-key-chips_ops {margin:0 !important;}
+.st-key-ops_live {gap:10px !important; margin-top:0;}
+.st-key-ops_live .stMarkdown, .st-key-ops_live [data-testid="stMarkdownContainer"], .st-key-ops_live .gd {margin:0 !important; padding:0 !important;}
+.gd .ops-t {font-size:12px; color:#B4B2A9; white-space:nowrap;}
+.gd .ops-dot {display:inline-block; width:8px; height:8px; border-radius:50%; background:#97C459; margin-right:6px; vertical-align:middle;}
+.st-key-ops_refresh button {height:28px; min-height:28px; padding:0 12px; border-radius:8px; border:0.5px solid #5F5E5A;
+  background:#262624; color:#D3D1C7; box-shadow:none;}
+.st-key-ops_refresh button:hover {border-color:#888780; color:#F1EFE8; background:#262624;}
+.st-key-ops_refresh button p {font-size:12px;}
 
 /* 와이어프레임 부품 (.gd 아래에서만) */
 /* Streamlit 마크다운은 아래 여백을 -1rem 당겨 쓴다 -> 우리 상자는 1rem을 돌려줘서 아래 요소에 가려지지 않게 */
@@ -421,7 +439,7 @@ function animateGraph(gd) {
 """
 
 # Streamlit 화면용 스크립트 (app.py가 st.html로 한 번 넣는다)
-# - 실험 단계 버튼(.st-key-fab) 위쪽을 탭 아래 선에 맞추고, 스크롤로 올라가면 화면 위 16px에 붙인다
+# - 실험 단계 버튼(.st-key-fab) 위쪽을 탭의 대제목에 맞추고, 스크롤로 올라가면 Streamlit 상단 패널 아래 16px에 붙인다
 # - 그래프가 처음 그려지거나 값이 바뀌면(다른 단계를 고르면) 한 번 움직인다. 마우스 툴팁·크기 조절로는 다시 움직이지 않는다
 STREAMLIT_SCRIPT = "<script>\n(() => {\n  if (window.__gdPage) return;\n  window.__gdPage = true;\n" + ANIM_JS + """
   const sig = gd => JSON.stringify((gd.data || []).map(t => [t.x, t.y]));
@@ -433,8 +451,14 @@ STREAMLIT_SCRIPT = "<script>\n(() => {\n  if (window.__gdPage) return;\n  window
     if (gd._fullLayout) run();
   }
   function placeFab() {
+    // 위쪽을 탭의 대제목(.qt, 예: '실험 단계를 거치면서 Macro F1이 얼마나 올랐나?')에 맞춘다 (대제목이 없으면 탭 줄 아래).
+    // 스크롤로 올라가도 Streamlit 상단 패널(stHeader) 아래 16px에서 멈춘다 -> 패널에 가려지지 않는다
     const fab = document.querySelector('.st-key-fab'), bar = document.querySelector('.st-key-tabbar');
-    if (fab && bar) fab.style.top = Math.max(16, bar.getBoundingClientRect().bottom) + 'px';
+    if (!fab || !bar) return;
+    const title = document.querySelector('.gd .qt'), head = document.querySelector('header[data-testid="stHeader"]');
+    const minTop = (head ? head.getBoundingClientRect().bottom : 0) + 16;
+    const y = title ? title.getBoundingClientRect().top : bar.getBoundingClientRect().bottom;
+    fab.style.top = Math.max(minTop, y) + 'px';
   }
   new MutationObserver(() => { document.querySelectorAll('.js-plotly-plot').forEach(watch); placeFab(); })
     .observe(document.body, {childList: true, subtree: true});
