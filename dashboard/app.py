@@ -14,13 +14,15 @@ BASE = Path(__file__).resolve().parent     # dashboard/ 폴더. 여기를 import
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from lib import charts, loader, text, ui  # noqa: E402
+from lib import charts, live, loader, text, ui  # noqa: E402
 from lib.loader import fix, fmt, metric, pct  # noqa: E402
 
 TITLE = "원신 챗봇 성능 개선 대시보드"
 
 # 탭: 이름, 글(yaml), 데이터 폴더, 실험 단계 버튼을 쓰는지
+# folder=None = 결과 JSON 폴더를 쓰지 않는 탭 (운영 현황: Neon DB 를 실시간 조회, lib/live.py)
 TABS = [
+    {"label": "운영 현황", "content": "operations", "folder": None, "pick": False},   # 맨 앞 = 처음 열면 이 탭
     {"label": "성능 변화", "content": "performance", "folder": "official", "pick": True},
     {"label": "응답 시간", "content": "response_time", "folder": "dev", "pick": True},   # DEV 60문항 (한 런타임에서 측정)
     {"label": "보조 지표", "content": "aux", "folder": "aux", "pick": True},
@@ -407,13 +409,138 @@ def render_model_compare(spec, content, ctx):
             ui.show(ui.box_html(label, sec.get(field)))
 
 
+# ---------- 운영 현황 (Neon chat_logs 실시간) ----------
+
+OPS_DB_ERROR = ("대화 기록 DB에 연결하지 못했어요. 잠시 뒤 '지금 다시 조회'를 눌러 주세요.\n\n"
+                "DB가 쉬고 있다가 깨어나는 중이면 몇 초 걸릴 수 있어요. 다른 탭은 그대로 볼 수 있어요.")
+OPS_EMPTY = "고른 기간에 저장된 대화가 아직 없어요. 기간을 늘리거나 챗봇에 질문을 한 뒤 다시 조회해 주세요."
+
+
+def ops_toolbar(period, fetched_at):
+    """기간 칩(왼쪽) + 마지막 조회 시각 · '지금 다시 조회' 버튼(오른쪽)을 한 줄에.
+    칩을 누르면 session_state['ops_period'], 버튼을 누르면 조회 캐시를 비운다(다음 그리기에서 DB 를 다시 읽음)."""
+    def pick(key):
+        """기간 칩을 누르면 고른 기간을 기억한다."""
+        st.session_state["ops_period"] = key
+
+    def refresh():
+        """'지금 다시 조회': 10분 캐시를 비운다 (live.fetch_rows 주석 참고)."""
+        st.cache_data.clear()
+
+    # 고른 칩만 켜진 모양으로 칠하는 <style> 은 ops_title_gap 에서 대제목 앞에 넣는다 (여기 두면 간격이 하나 더 생김)
+    left, right = st.columns([3, 2], vertical_alignment="center")
+    with left, st.container(key="chips_ops", horizontal=True):
+        ui.show('<span class="chips-label">기간</span>')
+        for key, (label, _) in live.PERIODS.items():
+            st.button(label, key=f"ops_p_{key}", on_click=pick, args=(key,))
+    with right, st.container(key="ops_live", horizontal=True, horizontal_alignment="right",
+                             vertical_alignment="center"):
+        # 초까지 보인다: 분까지만 보이면 같은 1분 안에 다시 조회했을 때 시각이 그대로라 눌린 건지 알 수 없다
+        when = fetched_at.strftime("%Y-%m-%d %H:%M:%S") if fetched_at else "—"
+        ui.show(f'<span class="ops-t"><span class="ops-dot"></span>마지막 조회 {ui.esc(when)}</span>')
+        st.button("⟳ 지금 다시 조회", key="ops_refresh", on_click=refresh)
+
+
+def ops_title_gap(period):
+    """대제목 높이를 다른 탭과 맞추는 보이지 않는 자리 2개.
+    다른 탭은 탭 줄과 대제목 사이에 stage_fab 의 요소 2개(버튼 색 <style> + 화면에 고정된 실험 단계 상자)가 있고,
+    Streamlit 이 요소마다 간격을 붙여서 그만큼 대제목이 아래에 있다. 운영 현황에는 실험 단계 버튼이 없으니
+    같은 모양의 요소 2개를 두어 같은 간격을 만든다. 상자는 CSS(.st-key-ops_gap)로 고정·숨김이라 보이지 않는다.
+    첫 번째 <style> 자리에는 기간 칩 색(고른 칩만 켜짐)을 넣는다 -> 대제목과 기간 줄 사이에 요소가 끼지 않는다."""
+    st.markdown(ui.selected_css(f"ops_p_{period}"), unsafe_allow_html=True)
+    with st.container(key="ops_gap"):
+        ui.show('<span class="fab-l"></span>')
+
+
+def ops_cards(s):
+    """숫자 카드 4개 (한 줄): 질문 수 · 답변 거절 비율 · 평균 응답 시간 · 최대 응답 시간."""
+    t, slow = s["seconds"], s["slowest"]
+    slow_cap = f"{live.short_date(slow['date'])} · {live.ROUTE_KO.get(slow['route'], slow['route'])}" if slow else ""
+    return [
+        {"label": "질문 수", "value": str(s["n"]), "unit": "개", "color": ui.COLOR["all"],
+         "caption": f"하루 평균 {fmt(s['per_day'], 1)}개" if s["per_day"] is not None else ""},
+        {"label": "답변 거절 비율", "value": pct(s["refusal_rate"]).rstrip("%"), "unit": "%", "color": ui.COLOR["filter"],
+         "caption": f"{s['refused']} / {s['n']}개"},
+        {"label": "평균 응답 시간", "value": fix(t["avg"], 2), "unit": "초" if t["avg"] is not None else "",
+         "color": ui.COLOR["avg"], "caption": f"중앙값 {fix(t['median'], 2)}초" if t["median"] is not None else ""},
+        {"label": "최대 응답 시간", "value": fix(t["max"], 2), "unit": "초" if t["max"] is not None else "",
+         "color": ui.COLOR["avg"], "caption": slow_cap},
+    ]
+
+
+def ops_summary(s, period_label):
+    """요약 상자 세 줄. 숫자는 집계에서 바로 채운다 (yaml 에는 숫자를 쓰지 않는다)."""
+    lines = [f"💬 {period_label} 동안 질문 **{s['n']}개**를 받았어요.",
+             f"🙅 그중 **{pct(s['refusal_rate'])}**({s['refused']}개)는 근거를 찾지 못해 답변을 거절했어요."]
+    if s["seconds"]["avg"] is not None:
+        lines.append(f"⏱ 평균 응답 시간은 **{fix(s['seconds']['avg'], 2)}초**예요.")
+    return lines
+
+
+def render_ops(spec, content, ctx):
+    """운영 현황: 기간 칩 · 조회 상태 -> 요약 -> 카드 4개 -> 그래프 4개 -> 집계 기준.
+    DB 조회가 실패하면 이 탭에만 st.info 로 안내하고 끝낸다 (다른 탭·대시보드 전체는 그대로)."""
+    period = st.session_state.get("ops_period", live.DEFAULT_PERIOD)
+    if period not in live.PERIODS:
+        period = live.DEFAULT_PERIOD
+    period_label = "최근 " + live.PERIODS[period][0] if period not in ("today", "all") else live.PERIODS[period][0]
+    ops_title_gap(period)
+    # .ops-head: 이 탭 대제목만 아래 여백을 줄인다 (ui.CSS 참고). 다른 탭의 대제목은 그대로
+    ui.show(f'<div class="ops-head">{ui.tab_header_html(content.get("question"))}</div>')
+
+    try:
+        result = live.fetch_rows(live.since_of(period))
+    except Exception as e:      # 주소 없음 · 접속 실패 · 표 없음 등. 오류 글에는 주소가 섞일 수 있어 종류 이름만 남긴다
+        print(f"[ops] 대화 기록 조회 실패: {type(e).__name__}")
+        ops_toolbar(period, None)
+        st.info(OPS_DB_ERROR)
+        return
+    rows = result["rows"]
+    ops_toolbar(period, result["fetched_at"])
+    if not rows:
+        st.info(OPS_EMPTY)
+        return
+
+    start, end = live.date_range(period, rows)
+    s = live.summarize(rows, start, end)
+    # .ops-sum: 이 탭 요약 상자만 위 여백을 줄인다 (기간 줄 ↔ 요약 = 다른 탭의 소제목 ↔ 요약과 같은 20px, ui.CSS)
+    ui.show(f'<div class="ops-sum">{ui.summary_html(ops_summary(s, period_label))}</div>')
+    ui.show(ui.cards_html(ops_cards(s), foot=f'<div class="kfoot">{start} ~ {end} 기준 (한국 시간)</div>'))
+
+    chart_panel(content, "o1", charts.ops_daily_count(s["daily"]))
+    chart_panel(content, "o2", charts.ops_daily_time(s["daily"]))
+    answered = [("답함", charts.OPS_ANSWERED, "square", None), ("답변 거절 (근거를 찾지 못함)", charts.OPS_REFUSED, "square", None)]
+    chart_panel(content, "o3", charts.ops_routes(s["routes"]), legend=answered)
+    missing = s["answered_by"]["missing"]
+    note = f"· 값이 기록되지 않은 {missing}개(칸 추가 이전 기록)는 비율에서 뺐어요." if missing else None
+    if s["answered_by"]["known"] or s["phrased_by"]["known"]:
+        sources = [("데이터 · 기본 문장", charts.OPS_ANSWERED, "square", None), ("모델", charts.OPS_MODEL, "square", None)]
+        chart_panel(content, "o4", charts.ops_sources(s), legend=sources, note=note)
+    else:                       # 고른 기간이 모두 칸 추가 이전 기록이면 그래프 대신 안내 한 줄
+        ui.show(ui.notice_html("고른 기간의 기록에는 답 출처·답 생성 값이 아직 없어요 (칸 추가 이전 기록)."))
+
+    with st.expander("집계 기준 보기"):
+        ui.show(ui.box_html("집계 기준", content.get("measure")))
+        table = [[r["label"], str(r["n"]), pct(r["share"]), str(r["refused"]), pct(r["refusal_rate"]),
+                  f"{fix(r['avg_seconds'], 2)}초" if r["avg_seconds"] is not None else "기록 없음"] for r in s["routes"]]
+        table.append(["전체", str(s["n"]), "100.0%", str(s["refused"]), pct(s["refusal_rate"]),
+                      f"{fix(s['seconds']['avg'], 2)}초" if s["seconds"]["avg"] is not None else "기록 없음"])
+        ui.show(ui.result_table_html(["경로", "질문 수", "비율", "답변 거절", "거절 비율", "평균 응답 시간"], table,
+                                     title="📊 경로별 결과", highlight=len(table) - 1, widths={0: "170px"},
+                                     num=(1, 2, 3, 4, 5)))
+
+
 # 탭(content 이름) -> 그 탭을 그리는 함수
-RENDERERS = {"performance": render_performance, "response_time": render_response_time, "aux": render_aux,
-             "model_compare": render_model_compare}
+RENDERERS = {"operations": render_ops, "performance": render_performance, "response_time": render_response_time,
+             "aux": render_aux, "model_compare": render_model_compare}
 
 
 def render_tab(spec, content, ctx):
-    """탭에 맞는 그리기 함수를 부른다. 고른 단계의 결과 파일이 없으면 안내만 (모델 비교는 함수 안에서 처리)."""
+    """탭에 맞는 그리기 함수를 부른다. 고른 단계의 결과 파일이 없으면 안내만 (모델 비교는 함수 안에서 처리).
+    폴더가 없는 탭(운영 현황)은 실험 단계와 상관없어서 이 검사를 건너뛴다."""
+    if spec["folder"] is None:
+        RENDERERS[spec["content"]](spec, content, ctx)
+        return
     if spec["content"] != "model_compare" and runs_upto(ctx["folder"], ctx["stage"]) is None:
         ui.show(ui.tab_header_html(content.get("question"), [], ctx["stage"])
                 + ui.empty_html(ctx["stage"], "다른 단계"))
@@ -443,10 +570,11 @@ def main():
     if stage not in picks:                         # 처음 열면 가장 최근 단계
         stage = picks[-1] if picks else None
 
-    selected = st.session_state.get("tab", 0)      # 고른 탭 번호 (처음엔 0 = 성능 변화)
+    selected = st.session_state.get("tab", 0)      # 고른 탭 번호 (처음엔 0 = 운영 현황)
     spec = TABS[selected]
-    folder = results[spec["folder"]]
-    if not spec["pick"]:                           # 버튼을 쓰지 않는 탭: 그 폴더의 마지막 단계
+    # 폴더가 없는 탭(운영 현황)은 결과 JSON 을 쓰지 않는다 -> folder 는 None, 아래 runs 검사도 건너뛴다
+    folder = results[spec["folder"]] if spec["folder"] else None
+    if folder and not spec["pick"]:                # 버튼을 쓰지 않는 탭: 그 폴더의 마지막 단계
         stage = folder["runs"][-1]["key"] if folder["runs"] else stage
     ctx = {"stage": stage, "order": order, "stages": stages, "folder": folder,
            "data_version": (contents["performance"].get("header") or {}).get("data_version"),
@@ -457,7 +585,7 @@ def main():
         tab_bar(selected)
         if spec["pick"] and picks:
             stage_fab(picks, stage)
-        if not folder["runs"]:
+        if folder is not None and not folder["runs"]:
             st.info(f"{spec['folder']} 폴더에 쓸 수 있는 결과 파일이 없어요.")
         else:
             render_tab(spec, contents[spec["content"]], ctx)

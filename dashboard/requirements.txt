@@ -3,3 +3,5 @@
 streamlit>=1.67
 plotly>=7.1
 pyyaml>=6.0
+# 운영 현황 탭: Neon chat_logs 조회 (binary = 따로 PostgreSQL 을 설치하지 않아도 되는 미리 빌드된 판)
+psycopg[binary]>=3.3
