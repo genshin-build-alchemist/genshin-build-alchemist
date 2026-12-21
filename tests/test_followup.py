@@ -58,6 +58,34 @@ class FollowupTest(unittest.TestCase):
         self.assertEqual(rw("카치나 명의 자리 알려줘", "고유 특성 1은?"), ("카치나 고유 특성 1은?", "fill"))
         self.assertEqual(rw("불 원소 캐릭터 누구 있어?", "5성만")[1], "concat")
 
+    def test_version_is_carried_only_for_change_questions(self):
+        # 12/21 수현님: 7.2가 2턴부터 끝까지 따라다녔다
+        self.assertEqual(rw("천공의 검의 기초 공격력과 부옵션은 뭐야?", "7.2 패치에서 새로 추가된 캐릭터는 누구야?"),
+                         ("7.2 패치에서 새로 추가된 캐릭터는 누구야?", "original"))
+        self.assertEqual(rw("7.2 패치에서 새로 추가된 캐릭터는 누구야?", "청록색 그림자 4세트 효과는 뭐야?"),
+                         ("청록색 그림자 4세트 효과는 뭐야?", "original"))
+        self.assertEqual(rw("청록색 그림자 4세트 효과는 뭐야?", "그럼 좋아하는 음식은?"), ("그럼 좋아하는 음식은?", "original"))
+        self.assertEqual(rw("7.2 카즈하 변경점 알려줘", "카즈하 원소"), ("카즈하 원소", "original"))
+        # 변경을 묻는 질문은 그대로 버전을 이어 받는다
+        self.assertEqual(rw("7.2 패치에서 새로 추가된 캐릭터는 누구야?", "보댜니차 명의 자리도 바뀌었어?"),
+                         ("7.2 보댜니차 명의 자리도 바뀌었어?", "fill"))
+
+    def test_four_turn_chain_recovers(self):
+        # 다시 쓴 질문이 다음 턴의 앞 질문이 되어도 잘못 붙은 말이 이어지지 않는다
+        bot = Chatbot(KB)
+        previous = "천공의 검의 기초 공격력과 부옵션은 뭐야?"
+        got = []
+        for q in ("7.2 패치에서 새로 추가된 캐릭터는 누구야?", "청록색 그림자 4세트 효과는 뭐야?",
+                  "그럼 좋아하는 음식은?", "카즈하 원소"):
+            r = bot.ask(q, previous=previous)
+            got.append((r["search_question"], r["route"]))
+            previous = r["search_question"][:300]
+        self.assertEqual([g[0] for g in got], ["7.2 패치에서 새로 추가된 캐릭터는 누구야?", "청록색 그림자 4세트 효과는 뭐야?",
+                                              "그럼 좋아하는 음식은?", "카즈하 원소"])
+        self.assertEqual(got[1][1], "item")
+        self.assertEqual(got[2][1], "unknown")
+        self.assertEqual(got[3][1], "lookup")
+
     def test_relation_question_is_followup(self):
         # 12/16 준규님: '같은 입구에서…'는 앞 질문과의 관계를 묻는 후속 질문
         self.assertNotEqual(rw("연무 비경: 교묘 알려줘", "같은 입구에서 수요일에 열리는 비경은?")[1], "original")
