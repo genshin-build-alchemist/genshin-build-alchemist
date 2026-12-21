@@ -5,13 +5,14 @@
   - 설명으로 묻는 질문: '적에게 스칸다 씨앗을 새기는 스킬이 뭐야?', '화염 슬라임을 던지는 츄츄족 뭐야?'
   - 패치 기록이 규칙으로 안 찾아질 때: '사이노 명의 자리에 달 감전 반응이 추가된 변경 알려줘'
 
-지금 검색은 임시 낱말 검색(글자 2-gram BM25, 표준 라이브러리만)이다.
-라우터가 넘긴 문서 종류·캐릭터·버전으로 먼저 거르고(메타데이터 필터) 그 안에서 점수를 매긴다.
-하이브리드(2-1, BM25 + 벡터 + 결합)가 생기면 search_docs()의 안쪽만 바꾸면 된다. 반환 형식은 그대로:
-  [{'kind', 'title', 'text', 'doc_id', 'data'(문서 메타데이터), 'score'}]
+검색은 하이브리드(2-1): 글자 2-gram BM25 + snowflake 벡터를 합친다 (결합 방식은 GBA_FUSION).
+임베딩 파일(data/embeddings/doc__Snowflake__all.npy, .jsonl)이 없으면 BM25만 쓴다.
+라우터가 넘긴 문서 종류·캐릭터·버전으로 먼저 거르고(메타데이터 필터) 그 안에서 점수를 매긴다. 반환 형식:
+  [{'kind', 'title', 'text', 'doc_id', 'data'(문서 메타데이터), 'score'(BM25), 'vector_score'(코사인 또는 None)}]
 """
 import json
 import math
+import os
 import re
 from collections import Counter
 from functools import lru_cache
@@ -30,6 +31,11 @@ DOC_TOP_K = 3             # 근거로 넘길 문서 수 (명의 자리 문서가
 # DOC_MIN_SCORE는 임시 BM25(글자 2-gram) 점수 기준이다. DEV 답 있는 설명 질문 최저 27.7,
 # insufficient_v1(답 없는 질문 16개)은 대부분 23 아래 -> 25. 하이브리드가 붙으면 그 점수로 다시 정한다.
 DOC_MIN_SCORE = 25.0
+# 하이브리드(2-1): BM25 점수가 기준 아래여도 1등 문서의 벡터 점수(코사인)가 이 값 이상이면 충분한 근거로 본다
+# (벡터로만 찾은 문서는 BM25 점수가 0이라 BM25 기준만 보면 항상 거절된다).
+# None = 벡터 기준을 쓰지 않음. 임베딩이 있는 환경에서 insufficient_check --vector로 재서 정한다.
+DOC_MIN_VECTOR = None
+FUSION_METHODS = ("weighted", "rrf", "bm25", "vector")
 QUESTION_NUMBER_RE = re.compile(r"(\d+(?:\.\d+)?)\s?(?:%|퍼센트|pt|초|배|회|번|개|명)")
 
 
@@ -109,11 +115,15 @@ def _has_numbers(doc, numbers):
     return all(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in numbers)
 
 
-def judge_evidence(question, evidence, min_score=DOC_MIN_SCORE):
+def judge_evidence(question, evidence, min_score=DOC_MIN_SCORE, min_vector=None):
     """설명 질문의 근거가 충분한지 -> (충분한지, 이유, 근거). 이유: '' / '점수' / '수치'.
+    점수: 1등 문서의 BM25 점수가 min_score 이상이거나, 벡터 점수가 min_vector 이상이면 통과
+    (min_vector를 안 주면 DOC_MIN_VECTOR, 그것도 None이면 BM25 점수만 본다).
     질문에 수치가 있으면 그 수치가 모두 들어 있는 문서를 1등으로 올린다 (근거 안에 없으면 근거 부족).
     예) 'HP가 60% 미만일 때 ... 회복하는 특성은?': 1등 데히야에는 60%가 없고 2등 라이오슬리에 있다 -> 라이오슬리를 1등으로"""
-    if not evidence or evidence[0].get("score", 0) < min_score:
+    if min_vector is None:
+        min_vector = DOC_MIN_VECTOR
+    if not evidence or not _enough(evidence[0], min_score, min_vector):
         return False, "점수", []
     numbers = QUESTION_NUMBER_RE.findall(question)
     if numbers:
@@ -122,6 +132,13 @@ def judge_evidence(question, evidence, min_score=DOC_MIN_SCORE):
             return False, "수치", []
         evidence = [hit] + [e for e in evidence if e is not hit]
     return True, "", evidence
+
+
+def _enough(doc, min_score, min_vector):
+    if doc.get("score", 0) >= min_score:
+        return True
+    v = doc.get("vector_score")
+    return min_vector is not None and v is not None and v >= min_vector
 
 
 def normalize(results):
@@ -186,10 +203,53 @@ def rrf(rank_lists, k=60):  # k=60인 이유는 1등이 독식하는 것을 막�
     return sorted(score_by_item.items(), key=lambda pair: pair[1], reverse=True)
 
 
+def fusion_settings():
+    """결합 방식 설정 -> (방식, 키워드 가중치). 환경 변수로 바꾼다 (코드 수정 없이 비교하려고).
+    GBA_FUSION: weighted(가중합, 기본) / rrf / bm25(BM25만) / vector(벡터만)
+    GBA_KEYWORD_WEIGHT: 가중합의 키워드 가중치 (기본 0.7, 벡터는 1 - 이 값)"""
+    method = os.environ.get("GBA_FUSION", "weighted").strip().lower()
+    if method not in FUSION_METHODS:
+        raise ValueError(f"GBA_FUSION은 {', '.join(FUSION_METHODS)} 중 하나여야 합니다: {method}")
+    weight = float(os.environ.get("GBA_KEYWORD_WEIGHT", "0.7"))
+    return method, weight
+
+
+def vector_scores(question, doc_ids):
+    """문서별 벡터 점수(코사인) -> {doc_id: 점수}. 임베딩 파일이 없으면 None.
+    임베딩 파일에 없는 문서(문서를 늘린 뒤 임베딩을 다시 안 만든 경우)는 빼고 돌려준다."""
+    vec = load_vectors()
+    if vec is None:
+        return None
+    embedder, vectors, vec_ids = vec
+    q = embedder.encode([question], convert_to_numpy=True, normalize_embeddings=True, prompt_name="query").astype("float32")[0]
+    all_scores = vectors @ q
+    pos = _vector_positions(tuple(vec_ids))
+    return {d: float(all_scores[pos[d]]) for d in doc_ids if d in pos}
+
+
+@lru_cache(maxsize=2)
+def _vector_positions(vec_ids):
+    return {d: j for j, d in enumerate(vec_ids)}
+
+
+def fuse(b_res, v_scores, method, keyword_weight):
+    """BM25 결과 [(doc_id, 점수)]와 벡터 점수 {doc_id: 점수}를 합쳐 doc_id 순서를 돌려준다."""
+    v_res = sorted(v_scores.items(), key=lambda pair: pair[1], reverse=True)
+    if method == "vector":
+        return [d for d, _ in v_res]
+    if method == "rrf":
+        merged = rrf([[d for d, _ in b_res], [d for d, _ in v_res]])
+    else:
+        merged = weighted_sum(normalize(b_res), normalize(v_res), keyword_weight, 1 - keyword_weight)
+    return [d for d, _ in merged]
+
+
 def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
     """질문 -> 근거 문서 목록.
     kinds·character·version: 라우터가 정한 메타데이터 필터 (캐릭터는 metadata.name, 버전은 patch 문서의 version).
-    slot: 스킬 부분('원소 폭발', '고유 특성 2'). 맞는 문서를 맨 앞에 둔다 (이름+부분으로 묻는 질문은 답이 정해져 있다)."""
+    slot: 스킬 부분('원소 폭발', '고유 특성 2'). 맞는 문서를 맨 앞에 둔다 (이름+부분으로 묻는 질문은 답이 정해져 있다).
+    결합 방식은 fusion_settings() (GBA_FUSION). 임베딩 파일이 없으면 BM25만 쓴다.
+    근거마다 score(BM25 점수)와 vector_score(코사인, 임베딩이 없으면 None)를 같이 넘긴다 (근거 판정에 둘 다 쓴다)."""
     index = load_index(path)
     if index is None:
         return []
@@ -198,45 +258,25 @@ def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=No
                   if d["kind"] in kinds
                   and (character is None or d["metadata"].get("name") == character)
                   and (version is None or d["kind"] != "patch" or d["metadata"].get("version") == version)]
-    if not candidates:
-        return []
     first = []
     if slot:
         first = [i for i in candidates if index.docs[i]["metadata"].get("slot") == slot]
     ranked = index.search(question, k=len(candidates), candidates=candidates)
-    bm25_raw = dict(ranked)   # 덮어쓰기 전에 원래 BM25 점수 저장 (BM25 번호 → 점수)
-    b_res = []
-    for i, s in ranked:
-        b_res.append((index.ids[i], s))
-    vec = load_vectors()
-    if vec is not None:
-        embedder, vectors, vec_ids = vec
-        q = embedder.encode([question], convert_to_numpy=True, normalize_embeddings=True, prompt_name="query").astype("float32")[0]
-        v_scores = vectors @ q
-        vec_pos = {}
-        for j, d in enumerate(vec_ids):
-            vec_pos[d] = j
-        v_res = []
-        for i in candidates:
-            d = index.ids[i]
-            v_res.append((d, v_scores[vec_pos[d]]))
-        b_norm = normalize(b_res)
-        v_norm = normalize(v_res)
-        merged = weighted_sum(b_norm, v_norm)   # 가중합 0.7/0.3 (기본값은 회의에서 결정)
-        b_ids = []
-        for d, s in b_res:
-            b_ids.append(d)
-        v_sorted = sorted(v_res, key=lambda pair: pair[1], reverse=True)
-        v_ids2 = []
-        for d, s in v_sorted:
-            v_ids2.append(d)
-        # merged = rrf([b_ids, v_ids2])   # RRF 비교용 (DEV doc 92.0/94.0/1, 근거없음 2)
-        ranked = []
-        for d, s in merged[:k + len(first)]:
-            num = index.ids.index(d)
-            ranked.append((num, bm25_raw.get(num, 0.0)))
-    if not ranked and character:                    # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
-        ranked = [(i, 0.0) for i in candidates[:k]]
-    scores = dict(ranked)
-    order = first + [i for i, _ in ranked if i not in first]
-    return [_evidence(index.docs[i], scores.get(i, 0.0)) for i in order[:k]]
+    bm25 = {i: s for i, s in ranked}
+    order = [i for i, _ in ranked]
+    method, keyword_weight = fusion_settings()
+    v_scores = None
+    if method != "bm25":
+        v_scores = vector_scores(question, [index.ids[i] for i in candidates])
+    if v_scores:
+        num = {index.ids[i]: i for i in candidates}
+        order = [num[d] for d in fuse([(index.ids[i], s) for i, s in ranked], v_scores, method, keyword_weight)]
+    if not order and character:                     # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
+        order = candidates[:k]
+    order = first + [i for i in order if i not in first]
+    out = []
+    for i in order[:k]:
+        e = _evidence(index.docs[i], bm25.get(i, 0.0))
+        e["vector_score"] = None if v_scores is None else round(v_scores.get(index.ids[i], 0.0), 4)
+        out.append(e)
+    return out

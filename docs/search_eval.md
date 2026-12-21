@@ -199,3 +199,18 @@ C 측정 (`python3 -m core.phrase_check`, info_v2 DEV 60문항, Qwen2.5-3B, main
 - **결정: 서비스는 A(문구 틀)만 씁니다(`GBA_PHRASE=0`, 기본값).** A는 말투가 항상 같고 조사가 맞으며 0초입니다. C는 1~2초를 더 쓰고도 문장 품질이 불안정합니다.
 - C의 말투 문제는 LoRA가 잘 고치는 종류라, LoRA를 하게 되면 문장 답(패치·아이템·doc) 학습에 "문구 틀 → 존댓말 대화체" 다시 쓰기를 같이 넣어 한 어댑터로 실험합니다. 평가는 같은 `phrase_check`로 합니다.
 
+
+## 13. 하이브리드 검색 설정·근거 판정 (심화 2-1)
+
+doc 경로 검색은 BM25 + snowflake 벡터를 합칩니다(`core/doc_search.py`). 결합 방식은 코드를 고치지 않고 환경 변수로 바꿉니다.
+
+| 환경 변수 | 값 | 기본 |
+|---|---|---|
+| `GBA_FUSION` | `weighted`(가중합) / `rrf` / `bm25`(BM25만) / `vector`(벡터만) | `weighted` |
+| `GBA_KEYWORD_WEIGHT` | 가중합의 키워드 가중치 (벡터는 1 - 이 값) | `0.7` |
+
+- 임베딩 파일(`data/embeddings/doc__Snowflake__all.npy`, `.jsonl`)이 없으면 오류 없이 BM25만 씁니다. `search_check`와 `insufficient_check` 첫 줄에 결합 방식과 임베딩을 불러왔는지 나옵니다. 비교표에는 이 줄을 같이 적습니다.
+- 임베딩 파일에 없는 문서(문서를 늘린 뒤 임베딩을 다시 안 만든 경우)는 벡터 점수 없이 BM25 점수로만 순위에 들어갑니다.
+- 결합 방식 비교: `GBA_FUSION=<방식> python3 -m core.search_check data/eval/search_questions_dev.json`을 방식마다 돌립니다. 기본값은 비교표를 보고 정합니다.
+- 근거 판정: 근거마다 `score`(BM25 점수)와 `vector_score`(코사인)를 넘깁니다. 1등 문서의 BM25 점수가 25 이상이거나, 벡터 점수가 `DOC_MIN_VECTOR` 이상이면 충분한 근거로 봅니다. 벡터로만 찾은 문서는 BM25 점수가 낮아 BM25 기준만 보면 거절되기 때문입니다.
+- `DOC_MIN_VECTOR`는 아직 정하지 않았습니다(`None` = BM25 기준만). 임베딩이 있는 환경에서 `python3 -m core.insufficient_check --vector`로 기준별 '잘못 거절'과 '답 없는 질문 거절'을 보고 정합니다.

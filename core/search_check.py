@@ -8,6 +8,8 @@
 실행
   python3 -m core.search_check data/eval/search_questions_dev.json          # 조정은 DEV로만
   python3 -m core.search_check data/eval/search_questions_dev.json --show   # 틀린 문항 보기
+  GBA_FUSION=rrf python3 -m core.search_check data/eval/search_questions_dev.json   # 결합 방식 바꿔 보기
+    GBA_FUSION: weighted(기본) / rrf / bm25 / vector, GBA_KEYWORD_WEIGHT: 가중합 키워드 가중치 (기본 0.7)
 평가용(search_questions_eval.json)은 마지막 비교 때 한 번만 (docs/search_eval.md).
 """
 import argparse
@@ -15,6 +17,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from core.doc_search import fusion_settings, load_vectors
 from core.kb import load_kb
 from core.pipeline import Chatbot
 
@@ -53,6 +56,10 @@ def main(argv=None):
 
     total = Counter(r["status"] for r in rows)
     print(f"{data.get('dataset_version', '')} {len(rows)}문항 (라우터 + 서비스 검색, 모델 없음)")
+    method, weight = fusion_settings()
+    vectors = method != "bm25" and load_vectors() is not None
+    print(f"doc 경로 결합 방식: {method}" + (f" (키워드 {weight:g} / 벡터 {1 - weight:g})" if method == "weighted" else "")
+          + f", 임베딩 {'불러옴' if vectors else '없음 -> BM25만'}")
     print(line("전체", total))
     for key, title in (("kind", "정답 문서 종류별"), ("qtype", "유형별"), ("route", "경로별")):
         print(f"\n[{title}]")
