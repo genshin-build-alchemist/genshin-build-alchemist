@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from api import chat_log
 from db.make_documents_seed import SRC, insert_sql, make_documents_seed, sql_text
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +36,45 @@ class SchemaFileTest(unittest.TestCase):
         kinds = {json.loads(line)["kind"] for line in DOCS.read_text(encoding="utf-8").splitlines()}
         for kind in kinds:
             self.assertIn(f"'{kind}'", sql)
+
+
+class ChatLogColumnsTest(unittest.TestCase):
+    """대화 기록 chat_logs 의 답 출처 칸(answered_by, phrased_by)과 저장 SQL(api/chat_log.py INSERT_SQL)이 맞는지."""
+
+    def insert_columns(self):
+        """INSERT_SQL 의 칸 이름 목록: 'INSERT INTO chat_logs (' 와 그다음 ')' 사이를 쉼표로 나눈다."""
+        sql = chat_log.INSERT_SQL
+        start = sql.index("INSERT INTO chat_logs (") + len("INSERT INTO chat_logs (")
+        return [c.strip() for c in sql[start:sql.index(")", start)].split(",")]
+
+    def test_schema_adds_answer_source_columns(self):
+        # 예전에 만든 표에도 붙도록 ADD COLUMN IF NOT EXISTS 로 추가했는지
+        sql = SCHEMA.read_text(encoding="utf-8")
+        for needle in ("ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS answered_by TEXT;",
+                       "ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS phrased_by  TEXT;"):
+            self.assertIn(needle, sql)
+
+    def test_insert_columns_match_placeholders(self):
+        # 칸 개수와 VALUES 의 %s 개수를 실제로 세어서 비교한다 (다르면 값이 한 칸씩 밀리거나 저장이 실패한다)
+        cols = self.insert_columns()
+        values = chat_log.INSERT_SQL.split("VALUES", 1)[1]
+        self.assertEqual(len(cols), values.count("%s"))
+        self.assertEqual(cols[-2:], ["answered_by", "phrased_by"])     # 새 두 칸은 맨 끝
+
+    def test_params_match_columns(self):
+        # 세 번째 자리: save_chat_log 가 넘기는 값(params) 개수도 칸 개수와 같은지, 새 값이 끝에 들어가는지.
+        # 가짜 주소·가짜 접속이라 실제 DB 에는 붙지 않는다. 두 칸이 없는 예전 응답은 None(NULL)으로 저장
+        old = {"question": "q", "route": "lookup", "answer": ["바람"], "message": "m", "evidence": [],
+               "found": True, "needs_recheck": False, "model": "mock", "method": "rag", "data_version": "v"}
+        for response, tail in ((old, (None, None)),
+                               ({**old, "answered_by": "data", "phrased_by": "template"}, ("data", "template"))):
+            fake_conn = mock.MagicMock()
+            with mock.patch.dict(os.environ, {"DATABASE_URL": "postgresql://test"}), \
+                 mock.patch("psycopg.connect", return_value=fake_conn):
+                self.assertTrue(chat_log.save_chat_log(response, 0.5))
+            params = fake_conn.__enter__.return_value.execute.call_args.args[1]
+            self.assertEqual(len(params), len(self.insert_columns()))
+            self.assertEqual(params[-2:], tail)
 
 
 class DocumentsSeedTest(unittest.TestCase):

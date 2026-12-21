@@ -92,5 +92,10 @@ CREATE TABLE IF NOT EXISTS chat_logs (
 -- 응답 시간·검색 문서 기록 (가이드 기본 3-2 응답 시간, 오류 분석용). 예전에 만든 표에도 붙도록 따로 추가한다
 ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS seconds DOUBLE PRECISION;
 ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS retrieved_doc_ids TEXT[];
+-- 답 출처 (화면의 출처 칩과 같은 값, 운영 대시보드 집계용). 답의 값을 누가 만들었나 / 화면 문장을 누가 썼나
+-- 이 두 칸을 추가하기 전에 저장된 기록은 값을 알 수 없어 NULL 로 남는다 (지난 기록은 다시 채울 수 없다).
+-- 집계할 때 NULL 은 "칸 추가 이전 기록"으로 따로 세거나 빼고 센다.
+ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS answered_by TEXT;   -- data / model
+ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS phrased_by  TEXT;   -- template / model
 CREATE INDEX IF NOT EXISTS chat_logs_asked_at_idx ON chat_logs (asked_at);
 CREATE INDEX IF NOT EXISTS chat_logs_route_idx ON chat_logs (route);

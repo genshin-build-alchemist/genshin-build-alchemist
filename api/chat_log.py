@@ -12,10 +12,13 @@ CONNECT_TIMEOUT = 10     # 초. Neon 무료 요금제는 잠들었다 깨어나�
 
 # %s 자리에 값이 순서대로 들어간다 (psycopg가 안전하게 채워 줘서 SQL 주입 공격을 막는다).
 # ::jsonb = 글자로 보낸 JSON을 DB의 JSON 칸 형식으로 바꾼다
+# 칸 목록 · %s 개수 · save_chat_log 의 params 순서 세 곳을 항상 같이 맞춘다 (하나라도 어긋나면 값이 한 칸씩 밀린다).
+# 칸 개수와 %s 개수가 같은지는 tests/test_db_schema.py 가 세어서 확인한다
 INSERT_SQL = """
 INSERT INTO chat_logs (question, route, answer, message, evidence, found, needs_recheck,
-                       model, method, data_version, seconds, retrieved_doc_ids)
-VALUES (%s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                       model, method, data_version, seconds, retrieved_doc_ids,
+                       answered_by, phrased_by)
+VALUES (%s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
@@ -58,6 +61,9 @@ def save_chat_log(response, seconds, retrieved_doc_ids=None):
         response["data_version"],
         seconds,
         retrieved_doc_ids if retrieved_doc_ids is not None else doc_ids_of(response),
+        # .get: 이 두 칸이 없던 시절의 응답도 오류 없이 그대로 저장한다 (없으면 None -> DB 에 NULL)
+        response.get("answered_by"),     # data / model
+        response.get("phrased_by"),      # template / model
     )
     with psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT) as conn:   # 블록이 끝나면 자동 commit
         conn.execute(INSERT_SQL, params)

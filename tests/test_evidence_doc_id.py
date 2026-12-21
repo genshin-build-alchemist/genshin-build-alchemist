@@ -69,8 +69,10 @@ class ResponseDocIdTest(unittest.TestCase):
              mock.patch("psycopg.connect", return_value=fake_conn):
             self.assertTrue(chat_log.save_chat_log(r, 0.5))
         params = fake_conn.__enter__.return_value.execute.call_args.args[1]
-        self.assertEqual(params[-1], ["character:albedo"])     # retrieved_doc_ids
-        self.assertEqual(params[-2], 0.5)                      # seconds
+        # 맨 끝에 answered_by · phrased_by 가 붙어서, 칸 위치는 앞에서부터 센다 (INSERT_SQL 칸 목록 순서)
+        self.assertEqual(params[11], ["character:albedo"])     # retrieved_doc_ids (12번째 칸)
+        self.assertEqual(params[10], 0.5)                      # seconds (11번째 칸)
+        self.assertEqual(params[12:], (r["answered_by"], r["phrased_by"]))   # 답 출처 두 칸
 
 
 try:
