@@ -9,7 +9,7 @@
   python3 -m core.search_check data/eval/search_questions_dev.json          # 조정은 DEV로만
   python3 -m core.search_check data/eval/search_questions_dev.json --show   # 틀린 문항 보기
   GBA_FUSION=rrf python3 -m core.search_check data/eval/search_questions_dev.json   # 결합 방식 바꿔 보기
-    GBA_FUSION: weighted(기본) / rrf / bm25 / vector, GBA_KEYWORD_WEIGHT: 가중합 키워드 가중치 (기본 0.7)
+    GBA_FUSION: bm25(기본) / weighted / rrf / vector, GBA_KEYWORD_WEIGHT: 가중합 키워드 가중치 (기본 0.7)
 평가용(search_questions_eval.json)은 마지막 비교 때 한 번만 (docs/search_eval.md).
 """
 import argparse
@@ -59,7 +59,7 @@ def main(argv=None):
     method, weight = fusion_settings()
     vectors = method != "bm25" and load_vectors() is not None
     print(f"doc 경로 결합 방식: {method}" + (f" (키워드 {weight:g} / 벡터 {1 - weight:g})" if method == "weighted" else "")
-          + f", 임베딩 {'불러옴' if vectors else '없음 -> BM25만'}")
+          + (", 임베딩 안 씀" if method == "bm25" else f", 임베딩 {'불러옴' if vectors else '없음 -> BM25만'}"))
     print(line("전체", total))
     for key, title in (("kind", "정답 문서 종류별"), ("qtype", "유형별"), ("route", "경로별")):
         print(f"\n[{title}]")
