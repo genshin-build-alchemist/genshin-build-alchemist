@@ -12,7 +12,13 @@ DASHBOARD = Path(__file__).resolve().parent.parent / "dashboard"
 if str(DASHBOARD) not in sys.path:
     sys.path.insert(0, str(DASHBOARD))
 
-from lib import live  # noqa: E402
+try:
+    from lib import live  # noqa: E402
+except ModuleNotFoundError as e:
+    if e.name != "streamlit":
+        raise
+    # 루트 requirements.txt에는 streamlit이 없다 (대시보드 전용). 없으면 이 파일만 건너뛴다
+    raise unittest.SkipTest("streamlit이 없어 운영 현황 테스트를 건너뜀 (pip install streamlit)")
 
 
 def row(day, route="lookup", found=True, seconds=1.0, answered_by="data", phrased_by="template", hour=12):

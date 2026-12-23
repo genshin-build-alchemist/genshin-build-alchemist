@@ -27,6 +27,11 @@ VERSION_RE = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.])")
 # 12/21 수현님: '7.2 패치 신규 캐릭터' 뒤의 '청록색 그림자 4세트 효과는?'·'좋아하는 음식은?'·'카즈하 원소'에
 # 7.2가 붙어 패치 기록만 나왔고, 다시 쓴 질문이 다음 턴의 앞 질문이 되어 7.2가 끝까지 따라다녔다
 CHANGE_RE = re.compile(r"바뀌|바뀐|바꼈|변경|수정|추가|너프|버프|상향|하향|패치|그때")
+# 버전과 '바뀐 거'만 있는 질문('7.0 바뀐 거는?', '7.2에서는 뭐 바뀌었어?'): 무엇의 변경인지 말하지 않았다.
+# '7.0 패치 내용은?', '7.0 바뀐 캐릭터는?'처럼 패치 전체를 묻는 말이 있으면 해당하지 않는다
+BARE_CHANGE_RE = re.compile(r"^(?:그럼|그러면|그리고)?\s*\d+\.\d+\s*(?:버전)?\s*(?:에서|에|때)?\s*(?:은|는|도)?\s*(?:뭐가?|뭔가)?\s*"
+                            r"(?:바뀐|바뀌었|바꼈|변경된|변경)\s*(?:거|것|게|건|점|어|나|니)?\s*(?:은|는|이|도)?\s*"
+                            r"(?:요|뭐야|뭐예요|있어|있어요|알려 ?줘)?\s*[?？.!]*$")
 # 이름만 남은 질문('카치나는?', '그럼 북풍의 고리는?')인지 볼 때 이름 뒤에 붙어도 되는 말
 BARE_TAIL_RE = re.compile(r"^\s*(?:은|는|도|이랑|랑|하고)?\s*(?:어때|어때요|뭐야|는요|요)?\s*[?？.!]*\s*$")
 
@@ -111,6 +116,12 @@ def rewrite_followup(router, previous, question):
     # '라이덴 무기는?' -> '그럼 스킬은?' -> '좋아하는 음식은?'이 '라이덴 스킬은? 좋아하는 음식은?'으로 스킬 문서를 찾음)
     if OUT_OF_DATA_RE.search(question):
         concat = Rewrite(question, "original")
+    if router.route(previous).route == "filter" and router.route(question).route == "filter" \
+            and not is_standalone(router, question, previous):
+        # 조건을 바꾸는 후속 질문: '몬드 출신 5성' + '4성만' -> '몬드 출신 4성'
+        replaced = router.replace_conditions(previous, question)
+        if replaced:
+            return Rewrite(replaced, "swap")
     prev_name, prev_span = find_subject(router, previous)
     if not prev_span:
         prev_name = prev_span = subject_from_search(router, previous)
@@ -124,7 +135,9 @@ def rewrite_followup(router, previous, question):
     carry = CHANGE_RE.search(question) or (not q_name and router.route(previous).route == "patch")
     prev_version = VERSION_RE.search(previous) if carry else None
     rest = _strip_pointers(question)
-    if not q_name and not POINTER_RE.search(question) and not THING_POINTER_RE.search(question) \
+    # '나히다 무기는?' 뒤의 '7.0 바뀐 거는?'은 나히다의 7.0 변경을 묻는다 (버전을 말해도 새 질문이 아니다)
+    asks_same_character = prev_name in characters and BARE_CHANGE_RE.match(question)
+    if not asks_same_character and not q_name and not POINTER_RE.search(question) and not THING_POINTER_RE.search(question) \
             and is_standalone(router, question, previous):
         return Rewrite(question, "original")           # 혼자 완결된 새 질문: 앞 질문을 붙이지 않는다
     # '그 책·그 재료·그 소재'는 앞 주어(캐릭터)가 아니라 그 캐릭터의 재료를 가리킨다

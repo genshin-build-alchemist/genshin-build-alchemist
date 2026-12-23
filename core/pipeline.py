@@ -14,7 +14,7 @@
 """
 from core.answer import MockAnswerer
 from core.followup import rewrite_followup
-from core.phrasing import PHRASE_FILTER_MAX, PHRASE_ROUTES, out_of_data_message, template_message
+from core.phrasing import PHRASE_FILTER_MAX, PHRASE_ROUTES, josa, out_of_data_message, template_message
 from core.retrieval import retrieve
 from core.router import Router
 
@@ -54,6 +54,8 @@ class Chatbot:
             text = phrase(search_question, message, answer)
             if text:
                 message, phrased_by = text, "model"
+        if found and answer:
+            message += self._other_names_notice(rr, search_question)
         return {
             "question": question,
             "search_question": search_question,     # 다시 쓴 질문 (후속 질문이 아니면 question과 같다)
@@ -69,6 +71,16 @@ class Chatbot:
             "method": getattr(self.answerer, "method", "rag"),
             "data_version": self.kb.data_version,
         }
+
+    def _other_names_notice(self, rr, question):
+        """질문에 캐릭터가 여럿인데 하나만 답했으면 알린다 ('카즈하랑 벤티 원소' -> 벤티는 따로 물어봐 달라고). 없으면 ''."""
+        if not rr.character:
+            return ""
+        others = [name for name in self.router.find_characters(question) if name != rr.character]
+        if not others:
+            return ""
+        return (f"\n\n한 번에 한 캐릭터만 답할 수 있어서 {rr.character}만 답했어요. "
+                f"{josa(', '.join(others), '은', '는')} 따로 물어봐 주세요.")
 
     def _sentence_message(self, rr, answer, evidence=()):
         """문장 답(패치·아이템·빌드)을 화면에 보여 줄 안내 문장으로 묶는다. 빌드는 출처·확인 버전을 앞에 붙인다."""

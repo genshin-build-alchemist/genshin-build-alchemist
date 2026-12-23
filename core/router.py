@@ -47,7 +47,7 @@ NAME_END = r"(?=$|[\s?!.,\"'”’)]|의|은|는|이|가|을|를|도|랑|와|과
 # 두 글자 이상 정식 이름은 띄어쓰기 없는 질문('에일로이몇성임')도 받는다: 이름 뒤에 한글이 바로 붙어도 된다.
 # 별명('사라', '미코')과 한 글자 이름('소', '진')은 '사라진'처럼 다른 단어 안에서 잡히기 쉬워 NAME_END를 그대로 쓴다
 NAME_END_LOOSE = r"(?=$|[^A-Za-z0-9])"
-WORD_END = r"(?=$|[\s?!.,\"'”’)]|의|은|는|이|가|을|를|도|에서|출신|지역|캐릭터|쓰는|사용)"
+WORD_END = r"(?=$|[\s?!.,\"'”’)]|의|은|는|이|가|을|를|도|만|에서|출신|지역|캐릭터|쓰는|사용)"
 VERSION_RE = re.compile(r"(?<![\d.])(\d+\.\d+)(?![\d.])")
 
 # patch 질문에서 무엇의 변경을 물었는지 (patch_changes.json의 folder). 앞에서부터 먼저 맞는 것
@@ -195,6 +195,15 @@ class Router:
                 return name
         return None
 
+    def find_characters(self, text):
+        """질문에 나온 캐릭터를 모두 찾아 나온 순서대로 정식 이름 목록으로. 예: '카즈하랑 벤티 원소' -> 두 명"""
+        found = {}
+        for name, pattern in self.name_patterns:           # 긴 이름부터. 찾은 자리는 지워서 별명으로 또 잡히지 않게
+            for m in list(pattern.finditer(text)):
+                found[name] = min(found.get(name, m.start()), m.start())
+                text = text[:m.start()] + " " + "_" * (m.end() - m.start() - 1) + text[m.end():]
+        return sorted(found, key=found.get)
+
     def find_item(self, text):
         """무기·성유물 이름 -> (이름, 'weapon'/'artifact'). 없으면 (None, None)."""
         for name, kind, pattern in self.item_patterns:
@@ -212,6 +221,22 @@ class Router:
     def find_conditions(self, text):
         """질문에서 조건(원소·무기·성급·지역)을 모두 찾는다. 예: '몬드 5성' -> {'region': '몬드', 'rarity': '5성'}"""
         return {f: v for f, v, p in self.condition_patterns if p.search(text)}
+
+    def replace_conditions(self, previous, question):
+        """앞 조건 질문에서 지금 질문과 겹치는 조건만 바꾼다. 겹치는 조건이 없으면 None.
+        '몬드 출신 5성' + '4성만' -> '몬드 출신 4성' (이어 붙이면 5성과 4성이 같이 있어 5성으로 답했다)"""
+        old, new = self.find_conditions(previous), self.find_conditions(question)
+        changed = [f for f in new if f in old and old[f] != new[f]]
+        if not changed:
+            return None
+        for f in changed:
+            span = next(m.group() for g, v, p in self.condition_patterns
+                        if (g, v) == (f, new[f]) for m in [p.search(question)] if m)
+            for g, v, p in self.condition_patterns:
+                if (g, v) == (f, old[f]):
+                    previous = p.sub(lambda _: span, previous)
+        # 새로 더한 조건('4성 활만'의 활)이 있으면 뒤에 붙인다
+        return previous if self.find_conditions(previous) == {**old, **new} else f"{previous} {question}"
 
     def find_field(self, text, character=None):
         """질문이 묻는 항목(element/weapon/rarity/region)을 찾는다. 못 찾으면 None."""
@@ -265,7 +290,8 @@ class Router:
             if BOOK_RE.search(text) and BOOK_FARM_RE.search(text):
                 return RouteResult("info", character=character, info_kind="growth_domain", info_name=character,
                                    question=text)
-            if GROWTH_RE.search(text):                  # '카즈하 돌파 재료 뭐야?' (심화 1-1)
+            if GROWTH_RE.search(text) or BOOK_RE.search(text):
+                # '카즈하 돌파 재료 뭐야?' (심화 1-1), '나히다 특성 책 뭐야?' (비경을 묻지 않으면 육성 재료 문서)
                 return RouteResult("info", character=character, info_kind="growth", info_name=character,
                                    question=text)
             rest = self._after_name(text, character, self.name_patterns)

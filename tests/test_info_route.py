@@ -55,6 +55,13 @@ class InfoRouteTest(unittest.TestCase):
         self.assertEqual((rr.info_kind, [e["doc_id"] for e in retrieve(rr, KB)]), ("material_users", ["growth:kaveh"]))
         self.assertEqual(BOT.ask("형광 버섯 쓰는 캐릭터")["answer"], ["토마"])
 
+    def test_talent_book_goes_to_growth(self):
+        # '나히다 특성 책 뭐야?'가 기본 정보로 답했다. 비경을 물으면 그대로 비경
+        rr = ROUTER.route("나히다 특성 책 뭐야?")
+        self.assertEqual((rr.route, rr.info_kind), ("info", "growth"))
+        self.assertIn("「창의」의 철학", BOT.ask("나히다 특성 책 뭐야?")["message"])
+        self.assertEqual(ROUTER.route("나히다 특성 책 나오는 비경 어디야?").info_kind, "growth_domain")
+
     def test_short_domain_name_needs_word(self):
         self.assertEqual(ROUTER.route("장인 비경").info_name, "연무 비경: 장인")
         self.assertNotEqual(ROUTER.route("장인 정신이 뭐야?").route, "info")     # 두 글자 짧은 이름만으로는 잡지 않는다

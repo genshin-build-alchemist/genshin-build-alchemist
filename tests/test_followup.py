@@ -70,6 +70,26 @@ class FollowupTest(unittest.TestCase):
         self.assertEqual(rw("7.2 패치에서 새로 추가된 캐릭터는 누구야?", "보댜니차 명의 자리도 바뀌었어?"),
                          ("7.2 보댜니차 명의 자리도 바뀌었어?", "fill"))
 
+    def test_condition_is_replaced(self):
+        # '몬드 출신 5성' 뒤의 '4성만'이 5성 그대로 답했다
+        self.assertEqual(rw("몬드 출신 5성", "4성만"), ("몬드 출신 4성", "swap"))
+        self.assertEqual(rw("몬드 출신 5성 캐릭터 알려줘", "그럼 리월은?"), ("리월 출신 5성 캐릭터 알려줘", "swap"))
+        q, _ = rw("몬드 출신 5성", "4성 활만")
+        self.assertEqual(ROUTER.route(q).conditions, {"region": "몬드", "rarity": "4성", "weapon": "활"})
+        r = Chatbot(KB).ask("4성만", previous="몬드 출신 5성")
+        by_name = {c["name"]: c for c in KB.characters}
+        self.assertTrue(r["answer"])
+        self.assertEqual({(by_name[n]["region"], by_name[n]["rarity"]) for n in r["answer"]}, {("몬드", "4성")})
+
+    def test_bare_change_question_keeps_character(self):
+        # '나히다 원소 폭발' -> '그럼 무기는?' -> '7.0 바뀐 거는?'의 마지막이 나히다를 잃었다
+        self.assertEqual(rw("나히다 무기는?", "7.0 바뀐 거는?"), ("나히다 7.0 바뀐 거는?", "fill"))
+        self.assertEqual(rw("나히다 무기는?", "6.0에서는 뭐 바뀌었어?")[1], "fill")
+        # 패치 전체를 묻는 말이 있으면 새 질문, 앞 질문에 캐릭터가 없어도 새 질문
+        self.assertEqual(rw("나히다 무기는?", "7.0 패치에서 바뀐 거 알려줘")[1], "original")
+        self.assertEqual(rw("나히다 무기는?", "7.0 바뀐 캐릭터는?")[1], "original")
+        self.assertEqual(rw("청록색 그림자 4세트 효과는?", "7.0 바뀐 거는?")[1], "original")
+
     def test_four_turn_chain_recovers(self):
         # 다시 쓴 질문이 다음 턴의 앞 질문이 되어도 잘못 붙은 말이 이어지지 않는다
         bot = Chatbot(KB)
@@ -104,6 +124,14 @@ class ChatbotPreviousTest(unittest.TestCase):
         r = Chatbot(KB).ask("나히다는?", previous="푸리나 육성 재료 알려줘")
         self.assertEqual((r["question"], r["search_question"]), ("나히다는?", "나히다 육성 재료 알려줘"))
         self.assertEqual(r["evidence"][0]["doc_id"], "growth:nahida")
+
+    def test_other_characters_are_noticed(self):
+        # 캐릭터가 둘이면 하나만 답했다고 알린다
+        r = Chatbot(KB).ask("카즈하랑 벤티 원소")
+        self.assertEqual(r["answer"], ["바람"])
+        self.assertIn("벤티는 따로 물어봐 주세요", r["message"])
+        for q in ("카에데하라 카즈하 원소 뭐야?", "카즈하 무기 추천해줘", "라이덴 쇼군 명의 자리 알려줘"):
+            self.assertNotIn("따로 물어봐", Chatbot(KB).ask(q)["message"], q)
 
     def test_ask_without_previous_unchanged(self):
         r = Chatbot(KB).ask("나히다 원소 뭐야?")
