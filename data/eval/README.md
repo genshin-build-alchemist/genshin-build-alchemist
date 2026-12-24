@@ -69,6 +69,20 @@ C가 만든 질문 원본(드라이브 `data/질문_원본/`)에서 뽑았습니
 - 원본의 "여러 항목 질문"(1,260개, 예: "아이노 원소랑 무기 알려줘")은 아직 지원하지 않는 유형이라 넣지 않았습니다. 지원할 때 같은 방식(학습용 캐릭터 = 개발용, 평가용 캐릭터 = 평가용)으로 나눕니다.
 - 원본의 `info_v1` CSV는 고정 평가셋을 한글 칸으로 풀어 쓴 열람용입니다. 기준은 `questions_info_v2.json`입니다.
 
+## 라우터 평가셋 (route_v1)
+
+질문이 맞는 경로와 대상으로 가는지만 봅니다. 답과 검색 순위는 보지 않으므로, 답이 틀렸을 때 라우터 탓인지 검색 탓인지 나눠 볼 수 있습니다.
+
+| 파일 | 개수 | 용도 |
+|---|---|---|
+| `route_questions_dev.json` | 35 (작성 중) | **개발용**. 라우터를 고칠 때 전후 비교 |
+| `route_questions_eval.json` | 21 (작성 중) | **평가용**. 라우터를 다 고친 뒤 올리고 한 번만 채점 |
+
+- 작성 시트를 CSV로 내려받아 형식 검사와 변환을 같이 합니다: `python3 -m core.route_eval 시트.csv --to-json data/eval/route_questions_dev.json`
+- 고치기 전 점수 저장: `python3 -m core.route_eval data/eval/route_questions_dev.json --save results/route_before.json`
+- 고친 뒤 비교: `python3 -m core.route_eval data/eval/route_questions_dev.json --show --compare results/route_before.json`
+- 칸 형식과 점수 뜻은 `core/route_eval.py` 맨 위에 있습니다.
+
 ## 정답 근거 문서 (evidence_info_v2.json)
 
 답이 틀렸을 때 **검색이 근거를 못 찾았는지(검색 실패)**, **근거는 찾았는데 모델이 틀렸는지(답변 오류)** 나눠 보려고 문항마다 정답 근거 문서를 정해 두었습니다.
