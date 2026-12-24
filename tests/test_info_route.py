@@ -48,7 +48,7 @@ class InfoRouteTest(unittest.TestCase):
     def test_material_farm_and_users(self):
         rr = ROUTER.route("안개구름 속의 금단 나오는 비경 어디야?")
         ids = [e["doc_id"] for e in retrieve(rr, KB)]
-        self.assertEqual(ids[:2], ["material:mistveiledgoldelixir", "domain:domainofforgerythunderingruins"])
+        self.assertEqual(ids[:2], ["domain:domainofforgerythunderingruins", "material:mistveiledgoldelixir"])  # 비경을 물으면 비경 먼저
         rr = ROUTER.route("부서진 증식체 어디서 얻어?")
         self.assertTrue(any(e["kind"] == "enemy" for e in retrieve(rr, KB)))      # 드랍하는 적
         rr = ROUTER.route("애도의 꽃이 돌파 재료로 필요한 캐릭터 누구야?")

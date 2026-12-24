@@ -43,10 +43,10 @@ FIELD_WORDS = {
 
 # 이름 앞은 문장 시작/공백/따옴표, 뒤는 조사·공백·문장부호일 때만 이름으로 본다.
 # (한 글자 이름 '소', '진'이 '원소', '진짜' 같은 단어 안에서 잡히지 않게)
-NAME_END = r"(?=$|[\s?!.,\"'”’)]|의|은|는|이|가|을|를|도|랑|와|과|한테|에게|에서|추천|빌드)"
+NAME_END = r"(?=$|[\s?!.,\"'”’)]|의|은|는|이|가|을|를|도|랑|와|과|한테|에게|에서|추천|빌드|[1-6] ?돌)"
 # 두 글자 이상 정식 이름은 띄어쓰기 없는 질문('에일로이몇성임')도 받는다: 이름 뒤에 한글이 바로 붙어도 된다.
 # 별명('사라', '미코')과 한 글자 이름('소', '진')은 '사라진'처럼 다른 단어 안에서 잡히기 쉬워 NAME_END를 그대로 쓴다
-NAME_END_LOOSE = r"(?=$|[^A-Za-z0-9])"
+NAME_END_LOOSE = r"(?=$|[^A-Za-z0-9]|[1-6] ?돌)"
 WORD_END = r"(?=$|[\s?!.,\"'”’)]|의|은|는|이|가|을|를|도|만|에서|출신|지역|캐릭터|쓰는|사용)"
 VERSION_RE = re.compile(r"(?<![\d.])(\d+\.\d+)(?![\d.])")
 
@@ -108,6 +108,14 @@ CHARACTER_CUE_RE = re.compile(r"캐릭|누구|쓰는|사용하는|들고 있는"
 ITEM_DETAIL_RE = re.compile(r"장병기|한손검|양손검|대검|법구|카탈리스트|(?<![가-힣])(?:창|검|활)(?![가-힣])|(?<![가-힣])활(?=을|이|은)|"
                             r"치명|공격력|방어력|체력|HP|원소 ?마스터리|마스터리|원소 ?충전|충전 ?효율|원충|치유|"
                             r"물리 ?피해|피해 ?보너스|보호막|공퍼|체퍼|방퍼|물피|원피|치보|기초공|기본공")
+# 낱말만으로는 못 잡던 변경 질문: '나히다 예전이랑 달라진 거 있어?', '이전에는 어땠어?' (중간발표 피드백)
+# '수정'은 재료 이름(자수정)에도 있어서 '수정된·수정 사항'처럼 변경을 뜻할 때만
+CHANGE_PHRASE_RE = re.compile(r"달라진|달라졌|바꼈|바꼇|수정(?:된|됐|되었| ?사항| ?내역)|(?:이전|예전)(?:이랑|하고|과|보다)|"
+                              r"(?:이전|예전)에.{0,12}어땠")
+# 묻는 낱말: 질문 끝에서 '… 특성 뭐야?', '… 비경은?'처럼 물음 바로 앞에 오는 말. 앞쪽 낱말('활이랑 법구 돌파할 때')보다 우선한다
+ASKED_TAIL_RE = re.compile(r"^(?:은|는|이|가|을|를|도)?\s*(?:좀\s*)?(?:뭐|뭔|무엇|누구|어디|어떤 ?거|알려|있어|있나|모야|머)?[가-힣]{0,3}\s*[?？.!~]*$")
+# 캐릭터와 이름이 같은 보스(타르탈리아): 잡거나 드랍을 물으면 보스
+BOSS_RE = re.compile(r"보스|잡으|잡고|처치|드랍|드롭")
 # 이름 없는 추천 질문('성유물 추천해줘')은 누구에게 맞는지 몰라 답할 근거가 없다 -> unknown (빌드 카드는 캐릭터별)
 RECOMMEND_WORDS = tuple(w for w in BUILD_WORDS if w != "성유물")
 
@@ -129,6 +137,8 @@ class RouteResult:
     doc_kinds: tuple = ()                       # doc: 찾을 문서 종류 (talent, constellation, ...)
     slot: str = None                            # doc: 스킬 부분 ('원소 폭발', '고유 특성 2')
     insufficient: str = None                    # doc: 근거 부족으로 답하지 않은 이유 ('점수' / '수치', 심화 2-3. retrieve가 채움)
+    confidence: float = 1.0                     # info: 이름이 질문을 얼마나 설명하는지 (core/route_decide.py가 채움)
+    docs: list = None                           # doc: 경로를 확정하면서 이미 찾은 문서 (있으면 다시 검색하지 않는다)
     question: str = ""                          # 질문 원문 (item 벡터 검색에 쓴다)
 
 
@@ -255,6 +265,15 @@ class Router:
         return next((kind for kind, pattern in DOC_KIND_RES if pattern.search(text)), None)
 
     @staticmethod
+    def asked_kind(text):
+        """질문 끝에서 묻는 문서 종류. 없으면 None. '활이랑 법구 돌파할 때 모라를 절반만 쓰게 해 주는 특성 뭐야?' -> talent"""
+        for kind, pattern in DOC_KIND_RES:
+            for m in pattern.finditer(text):
+                if ASKED_TAIL_RE.match(text[m.end():]):
+                    return kind
+        return None
+
+    @staticmethod
     def find_slot(text):
         """스킬 부분 -> '원소 폭발' / '원소 스킬' / '일반 공격' / '고유 특성 N'. 없으면 None."""
         m = PASSIVE_RE.search(text)
@@ -282,11 +301,14 @@ class Router:
         m = VERSION_RE.search(text)
         version = m.group(1) if m else None
 
-        if version or any(w in text for w in PATCH_WORDS):
+        if version or any(w in text for w in PATCH_WORDS) \
+                or (CHANGE_PHRASE_RE.search(text) and not OUT_OF_DATA_RE.search(text)):
             folder = next((f for f, words in PATCH_FOLDER_WORDS if any(w in text for w in words)), None)
             return RouteResult("patch", character=character, version=version, patch_folder=folder,
                                patch_added=any(w in text for w in ADDED_WORDS))
         if character:
+            if BOSS_RE.search(text) and character in getattr(self.kb, "info_by_name", {}).get("enemy", {}):
+                return RouteResult("info", info_kind="enemy", info_name=character, farm=True, question=text)
             if BOOK_RE.search(text) and BOOK_FARM_RE.search(text):
                 return RouteResult("info", character=character, info_kind="growth_domain", info_name=character,
                                    question=text)
@@ -336,8 +358,9 @@ class Router:
             if not (ITEM_DETAIL_RE.search(text) and not CHARACTER_CUE_RE.search(text)):
                 return RouteResult("unknown")
         conditions = self.find_conditions(text)
-        doc_kind = self.find_doc_kind(text)
-        if doc_kind in ("talent", "enemy") and ITEM_WORDS_RE.search(text):
+        asked = self.asked_kind(text)
+        doc_kind = asked or self.find_doc_kind(text)
+        if not asked and doc_kind in ("talent", "enemy") and ITEM_WORDS_RE.search(text):
             # '스킬을 쓸 때마다 ... 쌓이는 법구는?', '적을 쓰러뜨릴 때 ... 4성 한손검은?' -> 스킬·적이 아니라 무기를 묻는다
             doc_kind = "artifact"
         # 비경·재료·적은 '캐릭·누구'가 있을 때만 캐릭터 질문으로 본다 ('해머를 쓰는 우인단 병사는?'의 '쓰는'은 캐릭터 단서가 아님)

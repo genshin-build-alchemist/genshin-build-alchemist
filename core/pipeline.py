@@ -14,8 +14,10 @@
 """
 from core.answer import MockAnswerer
 from core.followup import rewrite_followup
+from core.multi import split_question
 from core.phrasing import PHRASE_FILTER_MAX, PHRASE_ROUTES, josa, out_of_data_message, template_message
 from core.retrieval import retrieve
+from core.route_decide import decide
 from core.router import Router
 
 FIELD_KO = {"element": "원소", "weapon": "무기", "rarity": "성급", "region": "지역"}
@@ -35,7 +37,32 @@ class Chatbot:
         previous: 바로 앞 사용자 질문 (심화 2-2). '그럼 카치나는?' -> '카치나 명의 자리 알려줘'로 바꿔서 찾는다."""
         search_question = rewrite_followup(self.router, previous, question).question if previous else question
         self._last_question = search_question
-        rr = self.router.route(search_question)
+        # 여러 대상·항목을 물으면 나눠서 각각 답한다 ('카즈하랑 벤티 원소 뭐야?', core/multi.py)
+        parts, left = split_question(self.router, search_question)
+        if parts:
+            return self._merge(question, search_question, [self._answer_one(p, p, pool) for p in parts], left)
+        return self._answer_one(question, search_question, pool)
+
+    def _merge(self, question, search_question, results, left):
+        """나눠서 얻은 답을 응답 1개로 합친다. 경로는 근거를 찾은 첫 답의 경로 (화면·대화 기록은 경로가 1칸)."""
+        found = [r for r in results if r["found"]]
+        evidence = []
+        for r in results:
+            evidence += [e for e in r["evidence"] if e not in evidence]
+        message = "\n\n".join(dict.fromkeys(r["message"] for r in results))
+        if left:
+            message += f"\n\n한 번에 {len(results)}명까지만 답할 수 있어요. {josa(', '.join(left), '은', '는')} 따로 물어봐 주세요."
+        by_model = {k: any(r[k] == "model" for r in results) for k in ("answered_by", "phrased_by")}
+        return {**(found or results)[0], "question": question, "search_question": search_question,
+                "answer": [a for r in results for a in r["answer"]], "message": message, "evidence": evidence,
+                "answered_by": "model" if by_model["answered_by"] else "data",
+                "phrased_by": "model" if by_model["phrased_by"] else "template",
+                "found": bool(found), "needs_recheck": any(r["needs_recheck"] for r in results),
+                "parts": [{k: r[k] for k in ("search_question", "route", "found")} for r in results]}
+
+    def _answer_one(self, question, search_question, pool=None):
+        """질문 하나(나눈 뒤)를 경로 판별 -> 근거 검색 -> 답까지 처리한다."""
+        rr = decide(self.router, self.router.route(search_question))     # 이름만 보고 고른 경로가 불확실하면 설명으로도 찾아 본다
         evidence = retrieve(rr, self.kb, pool)
         found = bool(evidence)
         # 근거가 없으면 모델을 부르지 않는다: 지어낸 답을 원천 차단

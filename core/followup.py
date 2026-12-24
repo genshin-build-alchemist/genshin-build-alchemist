@@ -10,6 +10,7 @@
 """
 import re
 
+from core.multi import character_group
 from core.router import OUT_OF_DATA_RE
 
 FILTER_NOUN_RE = re.compile(r"캐릭|누구|누가|알려|목록|있어")
@@ -26,7 +27,7 @@ VERSION_RE = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.])")
 # 앞 질문의 버전(7.2 등)은 지금 질문이 '변경'을 물을 때만 이어 받는다.
 # 12/21 수현님: '7.2 패치 신규 캐릭터' 뒤의 '청록색 그림자 4세트 효과는?'·'좋아하는 음식은?'·'카즈하 원소'에
 # 7.2가 붙어 패치 기록만 나왔고, 다시 쓴 질문이 다음 턴의 앞 질문이 되어 7.2가 끝까지 따라다녔다
-CHANGE_RE = re.compile(r"바뀌|바뀐|바꼈|변경|수정|추가|너프|버프|상향|하향|패치|그때")
+CHANGE_RE = re.compile(r"바뀌|바뀐|바꼈|달라진|달라졌|변경|수정|추가|너프|버프|상향|하향|패치|그때")
 # 버전과 '바뀐 거'만 있는 질문('7.0 바뀐 거는?', '7.2에서는 뭐 바뀌었어?'): 무엇의 변경인지 말하지 않았다.
 # '7.0 패치 내용은?', '7.0 바뀐 캐릭터는?'처럼 패치 전체를 묻는 말이 있으면 해당하지 않는다
 BARE_CHANGE_RE = re.compile(r"^(?:그럼|그러면|그리고)?\s*\d+\.\d+\s*(?:버전)?\s*(?:에서|에|때)?\s*(?:은|는|도)?\s*(?:뭐가?|뭔가)?\s*"
@@ -56,6 +57,10 @@ def find_subject(router, text):
         span = re.sub(r"\s?비경$", "", span) if span.endswith("비경") and full not in text else span
         if best[1] is None or len(span) > len(best[1]):
             best = (full, span)
+    # 나란히 부른 이름은 한 덩어리로: '카즈하랑 벤티 원소' + '무기는?' -> '카즈하랑 벤티 무기는?'
+    group = character_group(router, text)
+    if group and best[0] in dict(group[0]):
+        return best[0], text[group[1]:group[2]]
     return best
 
 
@@ -156,7 +161,7 @@ def rewrite_followup(router, previous, question):
         if router.route(candidate).route != "unknown":
             return Rewrite(candidate, "fill")
 
-    if q_name and prev_span and q_name != prev_name and BARE_TAIL_RE.match(rest.replace(q_span, "", 1)):
+    if q_name and prev_span and (q_name != prev_name or q_span != prev_span) and BARE_TAIL_RE.match(rest.replace(q_span, "", 1)):
         # 주어만 바뀐 질문: 앞 질문에서 주어만 바꾼다 ('그럼 카치나는?' -> '카치나 명의 자리 알려줘')
         candidate, method = previous.replace(prev_span, q_span, 1), "swap"
     elif q_name:
