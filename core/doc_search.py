@@ -245,6 +245,33 @@ def fuse(b_res, v_scores, method, keyword_weight):
         merged = weighted_sum(normalize(b_res), normalize(v_res), keyword_weight, 1 - keyword_weight)
     return [d for d, _ in merged]
 
+def rerank_settings():
+    """리랭커 설정 -> (켤지 말지, 모델 이름, 후보 문서 수). 환경 변수로 바꾼다."""
+    enabled = os.environ.get("GBA_RERANK", "off")
+    model_name = os.environ.get("GBA_RERANK_MODEL", "dragonkue/bge-reranker-v2-m3-ko")
+    top_n = int(os.environ.get("GBA_RERANK_TOP_N", "10"))
+    return (enabled, model_name, top_n)
+
+
+@lru_cache(maxsize=1)    # 불러온 모델은 기억해 두고 다시 씀
+def load_reranker(model_name):
+    """모델 이름 -> 리랭커 모델."""
+    from sentence_transformers import CrossEncoder    # 리랭커를 켰을 때만 불러옴
+    reranker = CrossEncoder(model_name)
+    return reranker
+
+
+def rerank(reranker, question, order, docs):
+    """후보 문서를 질문과 같이 다시 채점 -> [(문서 번호, 리랭커 점수)] 점수 높은 순."""
+    pairs = []
+    for i in order:
+        doc = docs[i]
+        text = doc["title"] + " " + doc["text"]
+        pairs.append((question, text))
+    scores = reranker.predict(pairs)
+    scored = zip(order, scores)
+    return sorted(scored, key=lambda pair: pair[1], reverse=True)
+
 
 def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
     """질문 -> 근거 문서 목록.
@@ -275,10 +302,18 @@ def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=No
         order = [num[d] for d in fuse([(index.ids[i], s) for i, s in ranked], v_scores, method, keyword_weight)]
     if not order and character:                     # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
         order = candidates[:k]
+    enabled, model_name, top_n = rerank_settings()
+    rerank_scores = {}    # ★ 문서 번호 → 리랭커 점수 (리랭커를 안 돌리면 비어 있음)
+    if enabled == "on" and character is None:       # 켜져 있고, 캐릭터 이름 질문이 아닐 때만 리랭커를 돌림
+        reranker = load_reranker(model_name)        # 모델 불러오기
+        reranked = rerank(reranker, question, order, index.docs)
+        order = [i for i, _ in reranked]
+        rerank_scores = dict(reranked)    # ★ 근거에 남기려고 점수 보관
     order = first + [i for i in order if i not in first]
     out = []
     for i in order[:k]:
         e = _evidence(index.docs[i], bm25.get(i, 0.0))
         e["vector_score"] = None if v_scores is None else round(v_scores.get(index.ids[i], 0.0), 4)
+        e["rerank_score"] = round(float(rerank_scores[i]), 4) if i in rerank_scores else None    # ★ 리랭커 점수 (안 돌렸으면 None)
         out.append(e)
     return out
