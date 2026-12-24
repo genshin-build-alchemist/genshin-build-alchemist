@@ -126,9 +126,8 @@ class ChatbotPreviousTest(unittest.TestCase):
         self.assertEqual(r["evidence"][0]["doc_id"], "growth:nahida")
 
     def test_other_characters_are_noticed(self):
-        # 캐릭터가 둘이면 하나만 답했다고 알린다
-        r = Chatbot(KB).ask("카즈하랑 벤티 원소")
-        self.assertEqual(r["answer"], ["바람"])
+        # 나눠서 답하지 못한 캐릭터는 따로 물어봐 달라고 알린다 (나눠서 답하는 질문: tests/test_multi.py)
+        r = Chatbot(KB).ask("벤티 말고 카즈하 원소 뭐야?")
         self.assertIn("벤티는 따로 물어봐 주세요", r["message"])
         for q in ("카에데하라 카즈하 원소 뭐야?", "카즈하 무기 추천해줘", "라이덴 쇼군 명의 자리 알려줘"):
             self.assertNotIn("따로 물어봐", Chatbot(KB).ask(q)["message"], q)

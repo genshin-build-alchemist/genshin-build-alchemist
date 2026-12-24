@@ -210,6 +210,8 @@ def retrieve(rr, kb, pool=None, filter_mode=None):
         return [_ev("character", c["name"], character_line(c), c) for c in chars]
 
     if rr.route == "doc":                                # 문서 검색 경로 (심화 2단계, core/doc_search.py)
+        if rr.docs:                                      # 경로를 확정하면서 이미 찾은 문서 (core/route_decide.py)
+            return rr.docs
         docs = search_docs(rr.question, kinds=rr.doc_kinds, character=rr.character, slot=rr.slot)
         if not rr.character:                             # 이름 없는 설명 질문만 근거 부족을 본다 (심화 2-3)
             ok, why, docs = judge_evidence(rr.question, docs)
@@ -313,8 +315,8 @@ def info_evidence(rr, kb):
     evidence = [_info_ev(doc)]
     if rr.info_kind == "material" and rr.farm:
         domain = docs.get("domain", {}).get(doc["metadata"].get("domain") or "")
-        if domain:                                  # 나오는 비경 ('획득 비경' 줄의 비경 문서)
-            evidence.append(_info_ev(domain))
+        if domain:                                  # 나오는 비경 ('획득 비경' 줄의 비경 문서). 비경을 물었으면 비경이 먼저
+            evidence.insert(0 if "비경" in rr.question else 1, _info_ev(domain))
         droppers = [d for d in docs.get("enemy", {}).values()
                     if rr.info_name in [x.strip() for x in _line(d, "드랍").split(",")]]
         evidence += [_info_ev(d) for d in droppers[:INFO_MAX - len(evidence)]]

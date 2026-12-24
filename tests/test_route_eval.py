@@ -48,10 +48,14 @@ class ScoreTest(unittest.TestCase):
         self.assertFalse(score_question(ROUTER, q("카즈하 원소 뭐야?", ["lookup"], ["없음"]))["target_ok"])
 
     def test_multi_counts_only_when_all_handled(self):
-        rows = [score_question(ROUTER, q("카즈하랑 벤티 원소 뭐야?", ["lookup"], ["카즈하", "벤티"], kind="여러 대상·항목"))]
+        kind = "여러 대상·항목"
+        rows = [score_question(ROUTER, q("카즈하랑 벤티 원소 뭐야?", ["lookup"], ["카즈하", "벤티"], kind=kind)),
+                score_question(ROUTER, q("푸리나 무기 추천이랑 돌파 재료 알려줘", ["build", "info"], ["푸리나"], kind=kind)),
+                score_question(ROUTER, q("벤티 말고 카즈하 원소 뭐야?", ["lookup"], ["카즈하", "벤티"], kind=kind))]
         s = summarize(rows)
-        self.assertTrue(rows[0]["ok"])                       # 하나는 맞게 골랐다
-        self.assertEqual((s["multi_all"], s["multi_n"]), (0, 1))   # 전부 처리하지는 못했다
+        self.assertEqual([r["ok"] for r in rows], [True, True, True])
+        self.assertEqual([r["all_ok"] for r in rows], [True, True, False])     # 마지막은 하나만 답했다
+        self.assertEqual((s["multi_all"], s["multi_n"]), (2, 3))
 
     def test_compare(self):
         a = [{"id": "1", "ok": True}, {"id": "2", "ok": False}, {"id": "3", "ok": True}]

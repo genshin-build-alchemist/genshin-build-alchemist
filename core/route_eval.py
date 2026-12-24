@@ -11,7 +11,7 @@
   경로      : 라우터가 고른 경로가 정답 경로 중 하나
   대상      : 라우터가 잡은 이름(조건)이 정답 대상 중 하나 (대상을 적은 문항만)
   경로+대상 : 둘 다 맞음 <- 라우터를 고치기 전후로 비교하는 주 지표
-  모두 처리 : '여러 대상·항목'에서 정답 경로와 대상을 전부 처리함 (지금 라우터는 하나만 고르므로 0이 정상)
+  모두 처리 : '여러 대상·항목'에서 정답 경로와 대상을 전부 처리함 (core/multi.py가 나눠서 답한 것)
 
 실행
   python3 -m core.route_eval 시트.csv --to-json data/eval/route_questions_dev.json   # 시트 -> JSON (형식 검사 포함)
@@ -30,6 +30,8 @@ from pathlib import Path
 
 from core.followup import find_subject, rewrite_followup
 from core.kb import DATA_DIR, load_kb
+from core.multi import split_question
+from core.route_decide import decide
 from core.router import ROUTES, Router
 
 MULTI_TYPE = "여러 대상·항목"
@@ -126,16 +128,20 @@ def routed_target(rr):
 def score_question(router, q):
     """문항 1개 -> 결과 dict. 앞 질문이 있으면 서비스와 같이 다시 쓴 질문으로 라우터에 넣는다."""
     text = rewrite_followup(router, q["previous"], q["question"]).question if q["previous"] else q["question"]
-    rr = router.route(text)
-    got = routed_target(rr)
+    parts = split_question(router, text)[0] or [text]
+    routed = [decide(router, router.route(p)) for p in parts]        # 서비스(core/pipeline.py)와 같은 순서
     want = [None if t == NO_TARGET else target_key(router, t) for t in q["targets"]]
+    # 나눠서 답하는 질문은 나눈 조각이 모두 정답이어야 맞음 (엉뚱한 조각이 끼면 틀림)
+    rr = next((r for r in routed if r.route not in q["routes"] or (want and routed_target(r) not in want)), routed[0])
+    got = routed_target(rr)
     route_ok = rr.route in q["routes"]
     target_ok = (got in want) if q["targets"] else None
+    covers_all = set(q["routes"]) <= {r.route for r in routed} and set(want) <= {routed_target(r) for r in routed}
     return {"id": q["id"], "type": q["type"], "question": q["question"], "search_question": text,
             "want_routes": q["routes"], "want_targets": q["targets"], "route": rr.route,
             "target": ", ".join(v for _, v in sorted(got)) if isinstance(got, frozenset) else got,
             "route_ok": route_ok, "target_ok": target_ok, "ok": route_ok and target_ok is not False,
-            "all_ok": route_ok and target_ok is not False and len(q["routes"]) <= 1 and len(q["targets"]) <= 1}
+            "parts": len(parts), "all_ok": route_ok and target_ok is not False and (covers_all or not want)}
 
 
 def summarize(rows):
