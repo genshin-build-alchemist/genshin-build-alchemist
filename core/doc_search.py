@@ -273,7 +273,7 @@ def rerank(reranker, question, order, docs):
     return sorted(scored, key=lambda pair: pair[1], reverse=True)
 
 
-def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
+def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None, use_rerank=True):
     """질문 -> 근거 문서 목록.
     kinds·character·version: 라우터가 정한 메타데이터 필터 (캐릭터는 metadata.name, 버전은 patch 문서의 version).
     slot: 스킬 부분('원소 폭발', '고유 특성 2'). 맞는 문서를 맨 앞에 둔다 (이름+부분으로 묻는 질문은 답이 정해져 있다).
@@ -304,11 +304,14 @@ def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=No
         order = candidates[:k]
     enabled, model_name, top_n = rerank_settings()
     rerank_scores = {}    # 문서 번호 -> 리랭커 점수 (리랭커를 안 돌리면 비어 있음)
-    if enabled == "on" and character is None and order:    # 켜져 있고, 캐릭터 이름 질문이 아니고, 후보가 있을 때만
-        reranker = load_reranker(model_name)
-        reranked = rerank(reranker, question, order[:top_n], index.docs)    # 앞의 top_n개만 재정렬
-        order = [i for i, _ in reranked]
-        rerank_scores = dict(reranked)    # 근거에 남기려고 점수 보관
+    if enabled == "on" and use_rerank and character is None and order:    # 켜져 있고, 캐릭터 이름 질문이 아니고, 후보가 있을 때만
+        try:
+            reranker = load_reranker(model_name)
+            reranked = rerank(reranker, question, order[:top_n], index.docs)    # 앞의 top_n개만 재정렬
+            order = [i for i, _ in reranked] + order[top_n:]    # 재정렬한 앞부분 + 채점 안 한 나머지
+            rerank_scores = dict(reranked)    # 근거에 남기려고 점수 보관
+        except Exception as err:    # 모델을 못 불러오거나 채점하다 오류가 나면 BM25 순서 그대로 씀
+            print("리랭커를 건너뜀:", err)
     order = first + [i for i in order if i not in first]
     out = []
     for i in order[:k]:
