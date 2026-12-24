@@ -303,58 +303,17 @@ def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=No
     if not order and character:                     # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
         order = candidates[:k]
     enabled, model_name, top_n = rerank_settings()
-    rerank_scores = {}    # ★ 문서 번호 → 리랭커 점수 (리랭커를 안 돌리면 비어 있음)
-def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
-    """질문 -> 근거 문서 목록.
-    kinds·character·version: 라우터가 정한 메타데이터 필터 (캐릭터는 metadata.name, 버전은 patch 문서의 version).
-    slot: 스킬 부분('원소 폭발', '고유 특성 2'). 맞는 문서를 맨 앞에 둔다 (이름+부분으로 묻는 질문은 답이 정해져 있다).
-    결합 방식은 fusion_settings() (GBA_FUSION). 임베딩 파일이 없으면 BM25만 쓴다.
-    근거마다 score(BM25 점수)와 vector_score(코사인, 임베딩이 없으면 None)를 같이 넘긴다 (근거 판정에 둘 다 쓴다)."""
-    index = load_index(path)
-    if index is None:
-        return []
-    kinds = tuple(kinds or DOC_KINDS)
-    candidates = [i for i, d in enumerate(index.docs)
-                  if d["kind"] in kinds
-                  and (character is None or d["metadata"].get("name") == character)
-                  and (version is None or d["kind"] != "patch" or d["metadata"].get("version") == version)]
-    first = []
-    if slot:
-        first = [i for i in candidates if index.docs[i]["metadata"].get("slot") == slot]
-    ranked = index.search(question, k=len(candidates), candidates=candidates)
-    bm25 = {i: s for i, s in ranked}
-    order = [i for i, _ in ranked]
-    method, keyword_weight = fusion_settings()
-    v_scores = None
-    if method != "bm25":
-        v_scores = vector_scores(question, [index.ids[i] for i in candidates])
-    if v_scores:
-        num = {index.ids[i]: i for i in candidates}
-        order = [num[d] for d in fuse([(index.ids[i], s) for i, s in ranked], v_scores, method, keyword_weight)]
-    if not order and character:                     # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
-        order = candidates[:k]
-    enabled, model_name, top_n = rerank_settings()
-    rerank_scores = {}    # ★ 문서 번호 → 리랭커 점수 (리랭커를 안 돌리면 비어 있음)
-    if enabled == "on" and character is None:       # 켜져 있고, 캐릭터 이름 질문이 아닐 때만 리랭커를 돌림
-        reranker = load_reranker(model_name)        # 모델 불러오기
-        reranked = rerank(reranker, question, order, index.docs)
+    rerank_scores = {}    # 문서 번호 -> 리랭커 점수 (리랭커를 안 돌리면 비어 있음)
+    if enabled == "on" and character is None and order:    # 켜져 있고, 캐릭터 이름 질문이 아니고, 후보가 있을 때만
+        reranker = load_reranker(model_name)
+        reranked = rerank(reranker, question, order[:top_n], index.docs)    # 앞의 top_n개만 재정렬
         order = [i for i, _ in reranked]
-        rerank_scores = dict(reranked)    # ★ 근거에 남기려고 점수 보관
+        rerank_scores = dict(reranked)    # 근거에 남기려고 점수 보관
     order = first + [i for i in order if i not in first]
     out = []
     for i in order[:k]:
         e = _evidence(index.docs[i], bm25.get(i, 0.0))
         e["vector_score"] = None if v_scores is None else round(v_scores.get(index.ids[i], 0.0), 4)
-        e["rerank_score"] = round(float(rerank_scores[i]), 4) if i in rerank_scores else None    # ★ 리랭커 점수 (안 돌렸으면 None)
-        out.append(e)
-    return out
-        order = [i for i, _ in reranked]
-        rerank_scores = dict(reranked)    # ★ 근거에 남기려고 점수 보관
-    order = first + [i for i in order if i not in first]
-    out = []
-    for i in order[:k]:
-        e = _evidence(index.docs[i], bm25.get(i, 0.0))
-        e["vector_score"] = None if v_scores is None else round(v_scores.get(index.ids[i], 0.0), 4)
-        e["rerank_score"] = round(float(rerank_scores[i]), 4) if i in rerank_scores else None    # ★ 리랭커 점수 (안 돌렸으면 None)
+        e["rerank_score"] = round(float(rerank_scores[i]), 4) if i in rerank_scores else None    # 리랭커 점수 (안 돌렸으면 None)
         out.append(e)
     return out
