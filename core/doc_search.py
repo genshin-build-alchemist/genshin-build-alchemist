@@ -268,7 +268,7 @@ def rerank(reranker, question, order, docs):
         doc = docs[i]
         text = doc["title"] + " " + doc["text"]
         pairs.append((question, text))
-    scores = reranker.predict(pairs)
+    scores = reranker.predict(pairs, batch_size=2)
     scored = zip(order, scores)
     return sorted(scored, key=lambda pair: pair[1], reverse=True)
 
