@@ -245,8 +245,35 @@ def fuse(b_res, v_scores, method, keyword_weight):
         merged = weighted_sum(normalize(b_res), normalize(v_res), keyword_weight, 1 - keyword_weight)
     return [d for d, _ in merged]
 
+def rerank_settings():
+    """리랭커 설정 -> (켤지 말지, 모델 이름, 후보 문서 수). 환경 변수로 바꾼다."""
+    enabled = os.environ.get("GBA_RERANK", "off")
+    model_name = os.environ.get("GBA_RERANK_MODEL", "dragonkue/bge-reranker-v2-m3-ko")
+    top_n = int(os.environ.get("GBA_RERANK_TOP_N", "10"))
+    return (enabled, model_name, top_n)
 
-def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None):
+
+@lru_cache(maxsize=1)    # 불러온 모델은 기억해 두고 다시 씀
+def load_reranker(model_name):
+    """모델 이름 -> 리랭커 모델."""
+    from sentence_transformers import CrossEncoder    # 리랭커를 켰을 때만 불러옴
+    reranker = CrossEncoder(model_name)
+    return reranker
+
+
+def rerank(reranker, question, order, docs):
+    """후보 문서를 질문과 같이 다시 채점 -> [(문서 번호, 리랭커 점수)] 점수 높은 순."""
+    pairs = []
+    for i in order:
+        doc = docs[i]
+        text = doc["title"] + " " + doc["text"]
+        pairs.append((question, text))
+    scores = reranker.predict(pairs, batch_size=2)
+    scored = zip(order, scores)
+    return sorted(scored, key=lambda pair: pair[1], reverse=True)
+
+
+def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=None, k=DOC_TOP_K, path=None, use_rerank=True):
     """질문 -> 근거 문서 목록.
     kinds·character·version: 라우터가 정한 메타데이터 필터 (캐릭터는 metadata.name, 버전은 patch 문서의 version).
     slot: 스킬 부분('원소 폭발', '고유 특성 2'). 맞는 문서를 맨 앞에 둔다 (이름+부분으로 묻는 질문은 답이 정해져 있다).
@@ -275,10 +302,21 @@ def search_docs(question, kinds=DOC_KINDS, character=None, version=None, slot=No
         order = [num[d] for d in fuse([(index.ids[i], s) for i, s in ranked], v_scores, method, keyword_weight)]
     if not order and character:                     # '나히다 명의 자리 알려줘'처럼 낱말이 안 겹쳐도 캐릭터로 거른 문서는 있다
         order = candidates[:k]
+    enabled, model_name, top_n = rerank_settings()
+    rerank_scores = {}    # 문서 번호 -> 리랭커 점수 (리랭커를 안 돌리면 비어 있음)
+    if enabled == "on" and use_rerank and character is None and order:    # 켜져 있고, 캐릭터 이름 질문이 아니고, 후보가 있을 때만
+        try:
+            reranker = load_reranker(model_name)
+            reranked = rerank(reranker, question, order[:top_n], index.docs)    # 앞의 top_n개만 재정렬
+            order = [i for i, _ in reranked] + order[top_n:]    # 재정렬한 앞부분 + 채점 안 한 나머지
+            rerank_scores = dict(reranked)    # 근거에 남기려고 점수 보관
+        except Exception as err:    # 모델을 못 불러오거나 채점하다 오류가 나면 BM25 순서 그대로 씀
+            print("리랭커를 건너뜀:", err)
     order = first + [i for i in order if i not in first]
     out = []
     for i in order[:k]:
         e = _evidence(index.docs[i], bm25.get(i, 0.0))
         e["vector_score"] = None if v_scores is None else round(v_scores.get(index.ids[i], 0.0), 4)
+        e["rerank_score"] = round(float(rerank_scores[i]), 4) if i in rerank_scores else None    # 리랭커 점수 (안 돌렸으면 None)
         out.append(e)
     return out
